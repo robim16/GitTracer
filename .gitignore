@@ -1,0 +1,47 @@
+# Antigravity / local agent customizations (MUST NEVER be tracked)
+.agents/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Spec Kit machine-local state (mirrors .specify/.gitignore)
+.specify/feature.json
+.specify/extensions/*/local-config.yml
+.specify/integrations/packages/
+.specify/integrations/packages.json
+
+# Python bytecode / cache (e.g. .specify/scripts/python/__pycache__)
+__pycache__/
+*.py[cod]
+
+# Rust / Cargo
+target/
+**/*.rs.bk
+
+# Node / TypeScript / Svelte / Vite
+node_modules/
+dist/
+build/
+.svelte-kit/
+.vite/
+*.tsbuildinfo
+
+# Local database / vector index files
+*.db
+*.sqlite
+*.sqlite3
+*.sqlite-shm
+*.sqlite-wal
+*.lancedb/
+.gittracer-data/
+
+# OS & Editor artifacts
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/*
+!.vscode/extensions.json
+.idea/
