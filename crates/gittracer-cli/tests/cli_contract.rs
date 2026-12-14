@@ -132,3 +132,86 @@ fn cli_open_json_and_default_cwd_produce_matching_repo_id() {
     let json_flag: Value = serde_json::from_slice(&out_flag.stdout).expect("parse flag json");
     assert_eq!(json_cwd["repo_id"], json_flag["repo_id"]);
 }
+
+#[test]
+fn cli_status_before_and_after_open_json_matches_contract() {
+    let (_repo_tmp, repo_path) = build_simple_linear_repo();
+    let data_tmp = TempDir::new().expect("data dir");
+
+    let before = Command::new(gittracer_bin())
+        .args(["status", "--repo"])
+        .arg(&repo_path)
+        .arg("--json")
+        .env("GITTRACER_DATA_DIR", data_tmp.path())
+        .output()
+        .expect("run status before open");
+
+    assert_eq!(before.status.code(), Some(0));
+    assert!(before.stderr.is_empty());
+    let json_before: Value = serde_json::from_slice(&before.stdout).expect("json before");
+    assert_eq!(json_before["api_version"], "0.1.0");
+    assert_eq!(json_before["workspace_initialized"], false);
+    assert_eq!(json_before["index_state"], "not_indexed");
+    assert_eq!(json_before["head_branch"], "main");
+    assert_eq!(json_before["is_unborn"], false);
+    assert_eq!(json_before["is_detached"], false);
+    assert_eq!(
+        json_before["head_commit"]["commit_time_utc"],
+        "2026-01-03T10:00:00Z"
+    );
+    assert_eq!(json_before["worktree"]["is_clean"], true);
+    assert_eq!(json_before["feature_flags"]["multimedia"], false);
+    assert_eq!(json_before["feature_flags"]["ci_diagnostics"], false);
+    assert_eq!(json_before["feature_flags"]["operator_mode"], false);
+    assert!(json_before["checked_at_utc"]
+        .as_str()
+        .is_some_and(|s| s.ends_with('Z')));
+    assert!(
+        !data_tmp.path().join("repos").exists(),
+        "status must not initialize workspace directories"
+    );
+
+    let open_out = Command::new(gittracer_bin())
+        .arg("open")
+        .arg(&repo_path)
+        .env("GITTRACER_DATA_DIR", data_tmp.path())
+        .output()
+        .expect("run open");
+    assert_eq!(open_out.status.code(), Some(0));
+
+    let after = Command::new(gittracer_bin())
+        .args(["status", "--json"])
+        .current_dir(&repo_path)
+        .env("GITTRACER_DATA_DIR", data_tmp.path())
+        .output()
+        .expect("run status after open");
+
+    assert_eq!(after.status.code(), Some(0));
+    assert!(after.stderr.is_empty());
+    let json_after: Value = serde_json::from_slice(&after.stdout).expect("json after");
+    assert_eq!(json_after["workspace_initialized"], true);
+    assert_eq!(json_after["repo_id"], json_before["repo_id"]);
+}
+
+#[test]
+fn cli_status_human_output_is_in_spanish_and_respects_no_color() {
+    let (_repo_tmp, repo_path) = build_simple_linear_repo();
+    let data_tmp = TempDir::new().expect("data dir");
+
+    let out = Command::new(gittracer_bin())
+        .args(["status", "--repo"])
+        .arg(&repo_path)
+        .env("GITTRACER_DATA_DIR", data_tmp.path())
+        .env("NO_COLOR", "1")
+        .output()
+        .expect("run status human");
+
+    assert_eq!(out.status.code(), Some(0));
+    assert!(out.stderr.is_empty());
+    let stdout = String::from_utf8(out.stdout).expect("utf8 stdout");
+    assert!(stdout.contains("simple-linear"));
+    assert!(stdout.contains("No inicializado"));
+    assert!(stdout.contains("Sin indexar"));
+    assert!(stdout.contains("Limpio"));
+    assert!(!stdout.contains("\x1b["));
+}

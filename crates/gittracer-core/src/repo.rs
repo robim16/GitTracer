@@ -1,24 +1,35 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use git2::{ErrorClass, ErrorCode, Repository};
+use git2::{ErrorClass, ErrorCode, Repository, StatusOptions, StatusShow};
 
-use crate::data_dir::upsert_workspace_meta;
+use crate::data_dir::{read_workspace_initialized, upsert_workspace_meta};
 use crate::error::{map_io_error, CoreError};
-use crate::model::{RepoHandle, RepoStatus};
+use crate::model::{
+    HeadCommit, IndexState, RepoHandle, RepoStatus, WorktreeEntry, WorktreeEntryKind,
+    WorktreeSummary,
+};
 use crate::normalize::{
     canonicalize_existing_dir, derive_repo_id, host_path_to_string, normalize_host_path,
-    repo_display_name,
+    normalize_repo_relative_path, repo_display_name,
 };
-use crate::time_utc::now_utc_iso8601;
+use crate::time_utc::{format_unix_seconds_utc, now_utc_iso8601};
 use crate::version::{FeatureFlags, CORE_API_VERSION};
 
 struct DiscoveredRepo {
+    repo: Repository,
     repo_id: String,
     name: String,
     canonical_root: PathBuf,
     git_dir: PathBuf,
     is_worktree: bool,
+}
+
+struct HeadState {
+    head_branch: Option<String>,
+    is_unborn: bool,
+    is_detached: bool,
+    head_commit: Option<HeadCommit>,
 }
 
 /// Opens a local Git repository via `libgit2` (without shell-out), validates that it is non-bare,
@@ -49,10 +60,30 @@ pub fn open_repo(path: &Path) -> Result<RepoHandle, CoreError> {
 }
 
 /// Inspects a local Git repository in strictly read-only mode without creating local directories.
-pub fn repo_status(_path: &Path) -> Result<RepoStatus, CoreError> {
-    Err(CoreError::IoError {
-        operation: "repo_status".to_owned(),
-        message: "Operación pendiente de implementación.".to_owned(),
+pub fn repo_status(path: &Path) -> Result<RepoStatus, CoreError> {
+    let discovered = discover_non_bare_repo(path)?;
+    let (data_dir, workspace_initialized) = read_workspace_initialized(&discovered.repo_id)?;
+    let head_state = read_head_state(&discovered.repo, &discovered.git_dir)?;
+    let worktree = read_worktree_summary(&discovered.repo, &discovered.canonical_root)?;
+    let checked_at_utc = now_utc_iso8601();
+
+    Ok(RepoStatus {
+        api_version: CORE_API_VERSION.to_owned(),
+        repo_id: discovered.repo_id,
+        name: discovered.name,
+        canonical_root: host_path_to_string(&discovered.canonical_root),
+        git_dir: host_path_to_string(&discovered.git_dir),
+        is_worktree: discovered.is_worktree,
+        data_dir: host_path_to_string(&data_dir),
+        workspace_initialized,
+        index_state: IndexState::NotIndexed,
+        head_branch: head_state.head_branch,
+        is_unborn: head_state.is_unborn,
+        is_detached: head_state.is_detached,
+        head_commit: head_state.head_commit,
+        worktree,
+        feature_flags: FeatureFlags::mvp_defaults(),
+        checked_at_utc,
     })
 }
 
@@ -92,11 +123,157 @@ fn discover_non_bare_repo(path: &Path) -> Result<DiscoveredRepo, CoreError> {
     let name = repo_display_name(&canonical_root);
 
     Ok(DiscoveredRepo {
+        repo,
         repo_id,
         name,
         canonical_root,
         git_dir,
         is_worktree,
+    })
+}
+
+fn read_head_state(repo: &Repository, git_dir: &Path) -> Result<HeadState, CoreError> {
+    match repo.head() {
+        Ok(reference) => {
+            let is_detached = repo
+                .head_detached()
+                .map_err(|err| map_git_error(&err, git_dir, "check_head_detached"))?;
+            let head_branch = if is_detached {
+                None
+            } else {
+                let branch = match reference.shorthand() {
+                    Ok(name) => name.to_owned(),
+                    Err(_) => String::from_utf8_lossy(reference.shorthand_bytes()).into_owned(),
+                };
+                Some(branch)
+            };
+            let obj = reference
+                .peel(git2::ObjectType::Commit)
+                .map_err(|err| map_git_error(&err, git_dir, "peel_head_commit"))?;
+            let commit = obj.into_commit().map_err(|_| CoreError::GitError {
+                code: -1,
+                klass: 0,
+                message: "La referencia HEAD no apunta a un objeto commit válido.".to_owned(),
+            })?;
+            let hash = commit.id().to_string();
+            let short_hash: String = hash.chars().take(7).collect();
+            let commit_time_utc = format_unix_seconds_utc(commit.time().seconds());
+
+            Ok(HeadState {
+                head_branch,
+                is_unborn: false,
+                is_detached,
+                head_commit: Some(HeadCommit {
+                    hash,
+                    short_hash,
+                    commit_time_utc,
+                }),
+            })
+        }
+        Err(err) if err.code() == ErrorCode::UnbornBranch => {
+            let head_branch = match repo.find_reference("HEAD") {
+                Ok(head_ref) => match head_ref.symbolic_target() {
+                    Ok(Some(target)) => Some(
+                        target
+                            .strip_prefix("refs/heads/")
+                            .unwrap_or(target)
+                            .to_owned(),
+                    ),
+                    Ok(None) => None,
+                    Err(_) => head_ref.symbolic_target_bytes().map(|bytes| {
+                        let text = String::from_utf8_lossy(bytes);
+                        text.strip_prefix("refs/heads/").unwrap_or(&text).to_owned()
+                    }),
+                },
+                Err(find_err) => {
+                    return Err(map_git_error(&find_err, git_dir, "read_unborn_head"));
+                }
+            };
+
+            Ok(HeadState {
+                head_branch,
+                is_unborn: true,
+                is_detached: false,
+                head_commit: None,
+            })
+        }
+        Err(err) => Err(map_git_error(&err, git_dir, "read_head")),
+    }
+}
+
+fn read_worktree_summary(
+    repo: &Repository,
+    canonical_root: &Path,
+) -> Result<WorktreeSummary, CoreError> {
+    let mut opts = StatusOptions::new();
+    opts.show(StatusShow::IndexAndWorkdir)
+        .include_untracked(true)
+        .recurse_untracked_dirs(true)
+        .exclude_submodules(true);
+
+    let statuses = repo
+        .statuses(Some(&mut opts))
+        .map_err(|err| map_git_error(&err, canonical_root, "scan_worktree_status"))?;
+
+    let mut staged = 0_usize;
+    let mut modified = 0_usize;
+    let mut untracked = 0_usize;
+    let mut entries: Vec<WorktreeEntry> = Vec::new();
+
+    for entry in statuses.iter() {
+        let st = entry.status();
+        let raw_path = String::from_utf8_lossy(entry.path_bytes());
+        let normalized_path = normalize_repo_relative_path(&raw_path)?;
+
+        if st.is_conflicted() {
+            modified += 1;
+            entries.push(WorktreeEntry {
+                path: normalized_path.clone(),
+                status: WorktreeEntryKind::Conflicted,
+            });
+            continue;
+        }
+
+        if st.is_index_new()
+            || st.is_index_modified()
+            || st.is_index_deleted()
+            || st.is_index_renamed()
+            || st.is_index_typechange()
+        {
+            staged += 1;
+            entries.push(WorktreeEntry {
+                path: normalized_path.clone(),
+                status: WorktreeEntryKind::Staged,
+            });
+        }
+
+        if st.is_wt_modified() || st.is_wt_deleted() || st.is_wt_renamed() || st.is_wt_typechange()
+        {
+            modified += 1;
+            entries.push(WorktreeEntry {
+                path: normalized_path.clone(),
+                status: WorktreeEntryKind::Modified,
+            });
+        }
+
+        if st.is_wt_new() {
+            untracked += 1;
+            entries.push(WorktreeEntry {
+                path: normalized_path,
+                status: WorktreeEntryKind::Untracked,
+            });
+        }
+    }
+
+    entries.sort();
+    let is_clean = entries.is_empty();
+
+    Ok(WorktreeSummary {
+        is_clean,
+        staged,
+        modified,
+        untracked,
+        entries,
     })
 }
 

@@ -45,6 +45,21 @@ pub fn resolve_repo_data_dir(repo_id: &str) -> Result<PathBuf, CoreError> {
     Ok(normalize_host_path(&app_dir.join("repos").join(repo_id)))
 }
 
+/// Checks whether `<data_dir>/repo-meta.json` exists and is valid without creating directories.
+pub fn read_workspace_initialized(repo_id: &str) -> Result<(PathBuf, bool), CoreError> {
+    let data_dir = resolve_repo_data_dir(repo_id)?;
+    let meta_path = data_dir.join(WORKSPACE_META_FILENAME);
+
+    match fs::read_to_string(&meta_path) {
+        Ok(contents) => match serde_json::from_str::<LocalRepoWorkspace>(&contents) {
+            Ok(parsed) => Ok((data_dir, parsed.repo_id == repo_id)),
+            Err(_) => Ok((data_dir, false)),
+        },
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok((data_dir, false)),
+        Err(err) => Err(map_io_error(&err, &meta_path, "check_workspace_meta")),
+    }
+}
+
 /// Atomically creates or updates `<data_dir>/repo-meta.json` for a repository outside `.git`.
 pub fn upsert_workspace_meta(
     repo_id: &str,

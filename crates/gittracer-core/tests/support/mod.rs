@@ -135,6 +135,102 @@ pub fn create_linked_worktree(fixture: &SimpleLinearFixture) -> PathBuf {
     wt_path
 }
 
+/// Detaches `HEAD` of the given repository onto the specified commit hash string.
+pub fn detach_head_at(repo_path: &Path, commit_hash: &str) {
+    let repo = Repository::open(repo_path).expect("open repo for detach");
+    let oid = git2::Oid::from_str(commit_hash).expect("valid oid");
+    repo.set_head_detached(oid).expect("detach HEAD");
+}
+
+/// Adds a real local submodule repository under `vendor/sub` inside `parent_repo_path`.
+pub fn add_local_submodule(parent_repo_path: &Path) -> PathBuf {
+    let sub_origin = parent_repo_path
+        .parent()
+        .expect("parent temp")
+        .join("sub-origin");
+    let mut opts = RepositoryInitOptions::new();
+    opts.initial_head("main");
+    let sub_origin_repo = Repository::init_opts(&sub_origin, &opts).expect("init sub origin");
+    fs::write(sub_origin.join("sub.txt"), b"submodule v1\n").expect("write sub.txt");
+    let mut sub_index = sub_origin_repo.index().expect("sub index");
+    sub_index
+        .add_all(["sub.txt"], IndexAddOption::DEFAULT, None)
+        .expect("stage sub.txt");
+    sub_index.write().expect("write sub index");
+    let tree_id = sub_index.write_tree().expect("sub tree");
+    let tree = sub_origin_repo.find_tree(tree_id).expect("find sub tree");
+    let sig = Signature::new(
+        FIXTURE_AUTHOR_NAME,
+        FIXTURE_AUTHOR_EMAIL,
+        &Time::new(1_767_261_600, 0),
+    )
+    .expect("sig");
+    sub_origin_repo
+        .commit(Some("HEAD"), &sig, &sig, "chore: init sub", &tree, &[])
+        .expect("commit sub");
+
+    let parent = Repository::open(parent_repo_path).expect("open parent");
+    let sub_url = format!(
+        "file:///{}",
+        sub_origin.to_string_lossy().replace('\\', "/")
+    );
+    let mut submodule = parent
+        .submodule(&sub_url, Path::new("vendor/sub"), true)
+        .expect("create submodule");
+    let sub_repo = submodule.open().expect("open submodule repo");
+    let sub_head = sub_origin_repo
+        .head()
+        .expect("origin head")
+        .target()
+        .expect("origin oid");
+    {
+        let mut fetch_cfg = sub_repo.config().expect("sub cfg");
+        fetch_cfg
+            .set_bool("core.autocrlf", false)
+            .expect("disable autocrlf");
+    }
+    // Populate submodule worktree directly from local origin commit without network access.
+    fs::write(
+        parent_repo_path.join("vendor").join("sub").join("sub.txt"),
+        b"submodule v1\n",
+    )
+    .expect("write sub worktree");
+    let mut s_idx = sub_repo.index().expect("s_idx");
+    s_idx
+        .add_all(["sub.txt"], IndexAddOption::DEFAULT, None)
+        .expect("s_idx add");
+    s_idx.write().expect("s_idx write");
+    let s_tree_id = s_idx.write_tree().expect("s_tree");
+    let s_tree = sub_repo.find_tree(s_tree_id).expect("find s_tree");
+    let _ = sub_head;
+    sub_repo
+        .commit(Some("HEAD"), &sig, &sig, "chore: init sub", &s_tree, &[])
+        .expect("commit in sub_repo");
+
+    submodule.add_finalize().expect("finalize submodule");
+
+    let mut parent_index = parent.index().expect("parent index");
+    let parent_tree_id = parent_index.write_tree().expect("parent write tree");
+    let parent_tree = parent.find_tree(parent_tree_id).expect("find parent tree");
+    let parent_head = parent
+        .head()
+        .expect("parent head")
+        .peel_to_commit()
+        .expect("peel head");
+    parent
+        .commit(
+            Some("HEAD"),
+            &sig,
+            &sig,
+            "chore: add vendor/sub submodule",
+            &parent_tree,
+            &[&parent_head],
+        )
+        .expect("commit submodule addition");
+
+    parent_repo_path.join("vendor").join("sub")
+}
+
 /// Reads relative file modification inventory inside a directory to assert zero unwanted writes.
 pub fn snapshot_dir_tree(root: &Path) -> Vec<String> {
     fn walk(base: &Path, current: &Path, out: &mut Vec<String>) {

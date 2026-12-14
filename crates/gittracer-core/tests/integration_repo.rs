@@ -4,7 +4,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
-use gittracer_core::{open_repo, LocalRepoWorkspace, CORE_API_VERSION, WORKSPACE_META_FILENAME};
+use gittracer_core::{
+    open_repo, repo_status, IndexState, LocalRepoWorkspace, WorktreeEntryKind, CORE_API_VERSION,
+    WORKSPACE_META_FILENAME,
+};
 use tempfile::TempDir;
 
 static DATA_DIR_ENV_LOCK: Mutex<()> = Mutex::new(());
@@ -86,6 +89,167 @@ fn open_repo_via_unix_symlink_shares_same_repo_id() {
     assert_eq!(direct.repo_id, via_alias.repo_id);
     assert_eq!(direct.canonical_root, via_alias.canonical_root);
     assert_eq!(direct.data_dir, via_alias.data_dir);
+}
+
+#[test]
+fn repo_status_before_open_is_readonly_and_reports_not_initialized() {
+    let data_dir = ScopedDataDir::new();
+    let fixture = support::create_simple_linear_fixture();
+    let git_before = support::snapshot_dir_tree(&fixture.repo_path.join(".git"));
+
+    let status = repo_status(&fixture.repo_path).expect("repo_status before open should succeed");
+
+    assert_eq!(status.api_version, CORE_API_VERSION);
+    assert_eq!(status.name, "simple-linear");
+    assert!(!status.workspace_initialized);
+    assert_eq!(status.index_state, IndexState::NotIndexed);
+    assert_eq!(status.head_branch.as_deref(), Some("main"));
+    assert!(!status.is_unborn);
+    assert!(!status.is_detached);
+
+    let head = status.head_commit.expect("head commit must be present");
+    assert_eq!(head.hash, fixture.commit_hashes[2]);
+    assert_eq!(head.short_hash, &fixture.commit_hashes[2][..7]);
+    assert_eq!(head.commit_time_utc, "2026-01-03T10:00:00Z");
+
+    assert!(status.worktree.is_clean);
+    assert_eq!(status.worktree.staged, 0);
+    assert_eq!(status.worktree.modified, 0);
+    assert_eq!(status.worktree.untracked, 0);
+    assert!(status.worktree.entries.is_empty());
+    assert!(status.checked_at_utc.ends_with('Z'));
+
+    assert!(
+        !Path::new(&status.data_dir).exists(),
+        "repo_status must never create workspace directories"
+    );
+    assert!(!data_dir.root().join("repos").exists());
+    assert_eq!(
+        git_before,
+        support::snapshot_dir_tree(&fixture.repo_path.join(".git"))
+    );
+}
+
+#[test]
+fn repo_status_after_open_reports_workspace_initialized() {
+    let _data_dir = ScopedDataDir::new();
+    let fixture = support::create_simple_linear_fixture();
+
+    let handle = open_repo(&fixture.repo_path).expect("open_repo");
+    let status = repo_status(&fixture.repo_path).expect("repo_status");
+
+    assert!(status.workspace_initialized);
+    assert_eq!(status.repo_id, handle.repo_id);
+    assert_eq!(status.data_dir, handle.data_dir);
+    assert_eq!(status.index_state, IndexState::NotIndexed);
+}
+
+#[test]
+fn repo_status_unborn_head_succeeds_with_null_head_commit() {
+    let _data_dir = ScopedDataDir::new();
+    let (_tmp, repo_path) = support::create_unborn_repo("trunk");
+
+    let status = repo_status(&repo_path).expect("unborn status should succeed");
+
+    assert!(status.is_unborn);
+    assert!(!status.is_detached);
+    assert_eq!(status.head_branch.as_deref(), Some("trunk"));
+    assert!(status.head_commit.is_none());
+    assert!(status.worktree.is_clean);
+}
+
+#[test]
+fn repo_status_detached_head_reports_commit_without_branch() {
+    let _data_dir = ScopedDataDir::new();
+    let fixture = support::create_simple_linear_fixture();
+    support::detach_head_at(&fixture.repo_path, &fixture.commit_hashes[0]);
+
+    let status = repo_status(&fixture.repo_path).expect("detached status");
+
+    assert!(status.is_detached);
+    assert!(!status.is_unborn);
+    assert!(status.head_branch.is_none());
+    let head = status.head_commit.expect("head commit");
+    assert_eq!(head.hash, fixture.commit_hashes[0]);
+    assert_eq!(head.commit_time_utc, "2026-01-01T10:00:00Z");
+}
+
+#[test]
+fn repo_status_dirty_worktree_normalizes_posix_paths_and_sorts_entries() {
+    let _data_dir = ScopedDataDir::new();
+    let fixture = support::create_simple_linear_fixture();
+
+    // 1. Untracked file in nested directory
+    let untracked_dir = fixture.repo_path.join("src").join("z_mod");
+    fs::create_dir_all(&untracked_dir).expect("mkdir z_mod");
+    fs::write(untracked_dir.join("file.rs"), b"pub fn z() {}\n").expect("write z_mod/file.rs");
+
+    // 2. Staged new file in nested directory
+    let staged_dir = fixture.repo_path.join("src").join("a_init");
+    fs::create_dir_all(&staged_dir).expect("mkdir a_init");
+    fs::write(staged_dir.join("mod.rs"), b"pub fn a() {}\n").expect("write a_init/mod.rs");
+    {
+        let repo = git2::Repository::open(&fixture.repo_path).expect("open repo");
+        let mut idx = repo.index().expect("index");
+        idx.add_path(Path::new("src/a_init/mod.rs")).expect("stage");
+        idx.write().expect("write idx");
+    }
+
+    // 3. Modified tracked file
+    fs::write(
+        fixture.repo_path.join("notes.txt"),
+        b"modified working tree line\n",
+    )
+    .expect("modify notes.txt");
+
+    let status = repo_status(&fixture.repo_path).expect("dirty worktree status");
+
+    assert!(!status.worktree.is_clean);
+    assert_eq!(status.worktree.staged, 1);
+    assert_eq!(status.worktree.modified, 1);
+    assert_eq!(status.worktree.untracked, 1);
+    assert_eq!(status.worktree.entries.len(), 3);
+
+    let paths_and_kinds: Vec<(&str, WorktreeEntryKind)> = status
+        .worktree
+        .entries
+        .iter()
+        .map(|e| (e.path.as_str(), e.status))
+        .collect();
+    assert_eq!(
+        paths_and_kinds,
+        vec![
+            ("notes.txt", WorktreeEntryKind::Modified),
+            ("src/a_init/mod.rs", WorktreeEntryKind::Staged),
+            ("src/z_mod/file.rs", WorktreeEntryKind::Untracked),
+        ]
+    );
+    for entry in &status.worktree.entries {
+        assert!(!entry.path.contains('\\'));
+        assert!(!entry.path.starts_with("./"));
+    }
+}
+
+#[test]
+fn repo_status_excludes_submodule_internal_changes() {
+    let _data_dir = ScopedDataDir::new();
+    let fixture = support::create_simple_linear_fixture();
+    let sub_path = support::add_local_submodule(&fixture.repo_path);
+
+    // Create an untracked file strictly inside the submodule directory
+    fs::write(sub_path.join("internal_untracked.txt"), b"inside sub\n")
+        .expect("write inside submodule");
+
+    let status = repo_status(&fixture.repo_path).expect("parent status with submodule");
+    assert!(
+        !status
+            .worktree
+            .entries
+            .iter()
+            .any(|e| e.path.contains("internal_untracked.txt")),
+        "parent repo_status must not descend into submodule internal files: {:?}",
+        status.worktree.entries
+    );
 }
 
 #[test]

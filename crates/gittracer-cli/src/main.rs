@@ -15,7 +15,7 @@ use std::process::ExitCode;
 
 use clap::error::ErrorKind;
 use clap::Parser;
-use gittracer_core::{open_repo, CORE_API_VERSION};
+use gittracer_core::{open_repo, repo_status, CORE_API_VERSION};
 
 use crate::cli::{Cli, Commands};
 
@@ -49,14 +49,7 @@ fn main() -> ExitCode {
 
     match command {
         Commands::Open { path } => run_open(path, cli.repo, cli.json, cli.verbose),
-        Commands::Status => {
-            output::write_cli_error(
-                "IoError",
-                "El comando 'status' está pendiente de implementación (US2).",
-                cli.json,
-            );
-            exit_code(exit_codes::EXIT_INTERNAL_CORE_OR_IO)
-        }
+        Commands::Status => run_status(cli.repo, cli.json, cli.verbose),
     }
 }
 
@@ -74,18 +67,38 @@ fn run_open(
         }
     };
 
-    match open_repo(&target) {
-        Ok(handle) => {
-            if let Err(io_err) = output::write_open_success(&handle, json, verbose) {
+    handle_core_result(open_repo(&target), json, |handle| {
+        output::write_open_success(&handle, json, verbose)
+    })
+}
+
+fn run_status(repo_flag: Option<PathBuf>, json: bool, verbose: bool) -> ExitCode {
+    let target = repo_flag.unwrap_or_else(|| PathBuf::from("."));
+    handle_core_result(repo_status(&target), json, |status| {
+        output::write_status_success(&status, json, verbose)
+    })
+}
+
+fn handle_core_result<T, F>(
+    result: Result<T, gittracer_core::CoreError>,
+    json: bool,
+    render: F,
+) -> ExitCode
+where
+    F: FnOnce(T) -> io::Result<()>,
+{
+    match result {
+        Ok(payload) => match render(payload) {
+            Ok(()) => exit_code(exit_codes::EXIT_OK),
+            Err(io_err) => {
                 output::write_cli_error(
                     "IoError",
                     &format!("Error al escribir salida de terminal: {io_err}"),
                     json,
                 );
-                return exit_code(exit_codes::EXIT_INTERNAL_CORE_OR_IO);
+                exit_code(exit_codes::EXIT_INTERNAL_CORE_OR_IO)
             }
-            exit_code(exit_codes::EXIT_OK)
-        }
+        },
         Err(err) => {
             output::write_core_error(&err, json);
             exit_code(exit_codes::exit_code_for_core_error(&err))
