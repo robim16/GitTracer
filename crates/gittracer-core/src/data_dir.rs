@@ -69,7 +69,10 @@ pub fn upsert_workspace_meta(
     is_worktree: bool,
     opened_at_utc: &str,
 ) -> Result<PathBuf, CoreError> {
-    let data_dir = resolve_repo_data_dir(repo_id)?;
+    let app_dir = resolve_app_data_dir()?;
+    let repos_dir = normalize_host_path(&app_dir.join("repos"));
+    let repos_existed = repos_dir.exists();
+    let data_dir = normalize_host_path(&repos_dir.join(repo_id));
     let dir_existed = data_dir.exists();
 
     if !dir_existed {
@@ -90,7 +93,7 @@ pub fn upsert_workspace_meta(
         Ok(Some(existing)) => existing,
         Ok(None) => opened_at_utc.to_owned(),
         Err(err) => {
-            cleanup_created_dir_if_empty(&data_dir, dir_existed);
+            cleanup_created_dirs_if_empty(&data_dir, dir_existed, &repos_dir, repos_existed);
             return Err(err);
         }
     };
@@ -113,7 +116,7 @@ pub fn upsert_workspace_meta(
             bytes
         }
         Err(err) => {
-            cleanup_created_dir_if_empty(&data_dir, dir_existed);
+            cleanup_created_dirs_if_empty(&data_dir, dir_existed, &repos_dir, repos_existed);
             return Err(CoreError::IoError {
                 operation: "serialize_workspace_meta".to_owned(),
                 message: err.to_string(),
@@ -122,7 +125,7 @@ pub fn upsert_workspace_meta(
     };
 
     if let Err(err) = write_file_atomic(&data_dir, &meta_path, &serialized) {
-        cleanup_created_dir_if_empty(&data_dir, dir_existed);
+        cleanup_created_dirs_if_empty(&data_dir, dir_existed, &repos_dir, repos_existed);
         return Err(err);
     }
 
@@ -172,8 +175,16 @@ fn write_file_atomic(dir: &Path, target: &Path, payload: &[u8]) -> Result<(), Co
     Ok(())
 }
 
-fn cleanup_created_dir_if_empty(dir: &Path, dir_existed: bool) {
+fn cleanup_created_dirs_if_empty(
+    data_dir: &Path,
+    dir_existed: bool,
+    repos_dir: &Path,
+    repos_existed: bool,
+) {
     if !dir_existed {
-        let _ = fs::remove_dir(dir);
+        let _ = fs::remove_dir(data_dir);
+    }
+    if !repos_existed {
+        let _ = fs::remove_dir(repos_dir);
     }
 }

@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 use gittracer_core::{
-    open_repo, repo_status, IndexState, LocalRepoWorkspace, WorktreeEntryKind, CORE_API_VERSION,
-    WORKSPACE_META_FILENAME,
+    open_repo, repo_status, CoreError, IndexState, LocalRepoWorkspace, WorktreeEntryKind,
+    CORE_API_VERSION, WORKSPACE_META_FILENAME,
 };
 use tempfile::TempDir;
 
@@ -149,8 +149,12 @@ fn repo_status_unborn_head_succeeds_with_null_head_commit() {
     let _data_dir = ScopedDataDir::new();
     let (_tmp, repo_path) = support::create_unborn_repo("trunk");
 
+    let handle = open_repo(&repo_path).expect("open_repo on unborn repo should succeed");
+    assert_eq!(handle.name, "unborn-repo");
+
     let status = repo_status(&repo_path).expect("unborn status should succeed");
 
+    assert!(status.workspace_initialized);
     assert!(status.is_unborn);
     assert!(!status.is_detached);
     assert_eq!(status.head_branch.as_deref(), Some("trunk"));
@@ -250,6 +254,159 @@ fn repo_status_excludes_submodule_internal_changes() {
         "parent repo_status must not descend into submodule internal files: {:?}",
         status.worktree.entries
     );
+}
+
+#[test]
+fn invalid_paths_return_invalid_path_error_without_creating_workspace() {
+    let data_dir = ScopedDataDir::new();
+    let fixture = support::create_simple_linear_fixture();
+    let regular_file = fixture.repo_path.join("notes.txt");
+    let missing_dir = fixture.repo_path.join("does-not-exist");
+
+    for bad_path in [Path::new(""), Path::new("   "), &regular_file, &missing_dir] {
+        let open_err = open_repo(bad_path).expect_err("open_repo must reject invalid path");
+        assert!(
+            matches!(open_err, CoreError::InvalidPath { .. }),
+            "expected InvalidPath for {:?}, got {:?}",
+            bad_path,
+            open_err
+        );
+
+        let status_err = repo_status(bad_path).expect_err("repo_status must reject invalid path");
+        assert!(
+            matches!(status_err, CoreError::InvalidPath { .. }),
+            "expected InvalidPath for {:?}, got {:?}",
+            bad_path,
+            status_err
+        );
+    }
+
+    assert!(!data_dir.root().join("repos").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn broken_unix_symlink_returns_invalid_path() {
+    let _data_dir = ScopedDataDir::new();
+    let temp = TempDir::new().expect("temp");
+    let broken = temp.path().join("broken-link");
+    std::os::unix::fs::symlink(temp.path().join("missing-target"), &broken)
+        .expect("create broken symlink");
+
+    let err = open_repo(&broken).expect_err("broken symlink must fail");
+    assert!(matches!(err, CoreError::InvalidPath { .. }));
+}
+
+#[test]
+fn non_git_directory_returns_repo_not_found_without_workspace_creation() {
+    let data_dir = ScopedDataDir::new();
+    let plain_dir = TempDir::new().expect("plain temp dir");
+
+    let open_err = open_repo(plain_dir.path()).expect_err("non-git dir must fail open");
+    assert!(matches!(open_err, CoreError::RepoNotFound { .. }));
+
+    let status_err = repo_status(plain_dir.path()).expect_err("non-git dir must fail status");
+    assert!(matches!(status_err, CoreError::RepoNotFound { .. }));
+
+    assert!(!data_dir.root().join("repos").exists());
+}
+
+#[test]
+fn bare_repository_is_rejected_without_creating_workspace() {
+    let data_dir = ScopedDataDir::new();
+    let (_tmp, bare_path) = support::create_bare_repo();
+
+    let open_err = open_repo(&bare_path).expect_err("bare repo must fail open");
+    assert!(matches!(
+        open_err,
+        CoreError::BareRepositoryUnsupported { .. }
+    ));
+
+    let status_err = repo_status(&bare_path).expect_err("bare repo must fail status");
+    assert!(matches!(
+        status_err,
+        CoreError::BareRepositoryUnsupported { .. }
+    ));
+
+    assert!(!data_dir.root().join("repos").exists());
+}
+
+#[test]
+fn corrupted_git_head_returns_git_error_without_panic_or_orphan_workspace() {
+    let data_dir = ScopedDataDir::new();
+    let (_tmp, corrupted_path) = support::create_corrupted_repo();
+
+    let open_err = open_repo(&corrupted_path).expect_err("corrupt HEAD must fail open");
+    assert!(
+        matches!(open_err, CoreError::GitError { .. }),
+        "expected GitError on open, got {:?}",
+        open_err
+    );
+    assert!(
+        !data_dir.root().join("repos").exists(),
+        "corrupted repo must not create workspace folder"
+    );
+
+    let status_err = repo_status(&corrupted_path).expect_err("corrupt HEAD must fail status");
+    assert!(
+        matches!(status_err, CoreError::GitError { .. }),
+        "expected GitError on status, got {:?}",
+        status_err
+    );
+}
+
+#[test]
+fn readonly_or_blocked_data_dir_returns_clean_error_without_partial_files() {
+    let _data_dir = ScopedDataDir::new();
+    let fixture = support::create_simple_linear_fixture();
+
+    // First open succeeds and creates repo-meta.json
+    let handle = open_repo(&fixture.repo_path).expect("initial open");
+    let meta_path = PathBuf::from(&handle.data_dir).join(WORKSPACE_META_FILENAME);
+
+    // Mark repo-meta.json read-only so subsequent atomic replace fails cleanly without temp leftovers
+    let mut perms = fs::metadata(&meta_path).expect("meta").permissions();
+    perms.set_readonly(true);
+    fs::set_permissions(&meta_path, perms.clone()).expect("set readonly");
+
+    let err = open_repo(&fixture.repo_path);
+
+    // Restore write bit so TempDir cleanup always succeeds
+    restore_writable(&meta_path, perms);
+
+    let err = err.expect_err("open_repo must fail when repo-meta.json is read-only");
+    assert!(
+        matches!(
+            err,
+            CoreError::PermissionDenied { .. } | CoreError::IoError { .. }
+        ),
+        "expected PermissionDenied or IoError, got {:?}",
+        err
+    );
+
+    let leftover_tmps: Vec<_> = fs::read_dir(&handle.data_dir)
+        .expect("read data_dir")
+        .filter_map(Result::ok)
+        .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+        .collect();
+    assert!(
+        leftover_tmps.is_empty(),
+        "must not leave .tmp files after failure"
+    );
+}
+
+#[cfg(unix)]
+fn restore_writable(path: &Path, mut perms: fs::Permissions) {
+    use std::os::unix::fs::PermissionsExt;
+    perms.set_mode(0o644);
+    let _ = fs::set_permissions(path, perms);
+}
+
+#[cfg(not(unix))]
+#[allow(clippy::permissions_set_readonly_false)]
+fn restore_writable(path: &Path, mut perms: fs::Permissions) {
+    perms.set_readonly(false);
+    let _ = fs::set_permissions(path, perms);
 }
 
 #[test]

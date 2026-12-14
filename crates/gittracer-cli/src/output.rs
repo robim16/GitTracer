@@ -210,3 +210,34 @@ fn style(text: &str, ansi_code: &str, use_color: bool) -> String {
         text.to_owned()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use super::should_use_color;
+
+    static NO_COLOR_LOCK: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn no_color_env_controls_ansi_when_tty_is_true() {
+        let _guard = NO_COLOR_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let prev = std::env::var_os("NO_COLOR");
+
+        assert!(!should_use_color(false));
+
+        std::env::set_var("NO_COLOR", "1");
+        assert!(!should_use_color(true));
+
+        std::env::set_var("NO_COLOR", "");
+        assert!(should_use_color(true));
+
+        std::env::remove_var("NO_COLOR");
+        assert!(should_use_color(true));
+
+        match prev {
+            Some(v) => std::env::set_var("NO_COLOR", v),
+            None => std::env::remove_var("NO_COLOR"),
+        }
+    }
+}

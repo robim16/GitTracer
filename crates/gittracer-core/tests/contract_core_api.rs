@@ -40,3 +40,50 @@ fn error_envelope_uses_english_code_spanish_message_and_api_version() {
     let json = serde_json::to_string(&env).expect("serialize error envelope");
     assert!(json.contains("\"code\":\"RepoNotFound\""));
 }
+
+#[test]
+fn all_core_error_variants_serialize_cleanly_without_panic() {
+    let variants = [
+        CoreError::InvalidPath {
+            path: "/bad/path".to_owned(),
+            reason: "No existe.".to_owned(),
+        },
+        CoreError::RepoNotFound {
+            path: "/tmp/plain".to_owned(),
+        },
+        CoreError::BareRepositoryUnsupported {
+            path: "/tmp/bare.git".to_owned(),
+        },
+        CoreError::PermissionDenied {
+            path: "/protected".to_owned(),
+            operation: "write_workspace_meta".to_owned(),
+        },
+        CoreError::IoError {
+            operation: "read".to_owned(),
+            message: "fallo I/O".to_owned(),
+        },
+        CoreError::GitError {
+            code: -3,
+            klass: 4,
+            message: "corrupt reference".to_owned(),
+        },
+    ];
+
+    let expected_codes = [
+        "InvalidPath",
+        "RepoNotFound",
+        "BareRepositoryUnsupported",
+        "PermissionDenied",
+        "IoError",
+        "GitError",
+    ];
+
+    for (err, expected_code) in variants.iter().zip(expected_codes.iter()) {
+        let env = err.to_envelope();
+        assert_eq!(env.api_version, CORE_API_VERSION);
+        assert_eq!(env.error.code, *expected_code);
+        assert!(!env.error.message.trim().is_empty());
+        let encoded = serde_json::to_value(&env).expect("serialize envelope");
+        assert_eq!(encoded["error"]["code"], *expected_code);
+    }
+}

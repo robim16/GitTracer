@@ -29,3 +29,54 @@ pub const fn exit_code_for_core_error(err: &CoreError) -> i32 {
         | CoreError::GitError { .. } => EXIT_INTERNAL_CORE_OR_IO,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use gittracer_core::CoreError;
+
+    use super::{
+        exit_code_for_core_error, EXIT_INTERNAL_CORE_OR_IO, EXIT_NOT_FOUND_OR_UNSUPPORTED,
+        EXIT_USAGE_OR_VALIDATION,
+    };
+
+    #[test]
+    fn maps_every_core_error_variant_to_stable_exit_code() {
+        assert_eq!(
+            exit_code_for_core_error(&CoreError::InvalidPath {
+                path: "x".into(),
+                reason: "r".into()
+            }),
+            EXIT_USAGE_OR_VALIDATION
+        );
+        assert_eq!(
+            exit_code_for_core_error(&CoreError::RepoNotFound { path: "x".into() }),
+            EXIT_NOT_FOUND_OR_UNSUPPORTED
+        );
+        assert_eq!(
+            exit_code_for_core_error(&CoreError::BareRepositoryUnsupported { path: "x".into() }),
+            EXIT_NOT_FOUND_OR_UNSUPPORTED
+        );
+        assert_eq!(
+            exit_code_for_core_error(&CoreError::PermissionDenied {
+                path: "x".into(),
+                operation: "op".into()
+            }),
+            EXIT_INTERNAL_CORE_OR_IO
+        );
+        assert_eq!(
+            exit_code_for_core_error(&CoreError::IoError {
+                operation: "op".into(),
+                message: "m".into()
+            }),
+            EXIT_INTERNAL_CORE_OR_IO
+        );
+        assert_eq!(
+            exit_code_for_core_error(&CoreError::GitError {
+                code: -1,
+                klass: 0,
+                message: "g".into()
+            }),
+            EXIT_INTERNAL_CORE_OR_IO
+        );
+    }
+}

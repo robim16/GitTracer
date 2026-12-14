@@ -148,7 +148,8 @@ fn handle_clap_error(err: &clap::Error, json_requested: bool) -> ExitCode {
         _ => {
             let msg = err.to_string();
             let first_line = msg.lines().next().unwrap_or("Argumentos de CLI inválidos.");
-            output::write_cli_error("CliUsageError", first_line, json_requested);
+            let cleaned = first_line.strip_prefix("error: ").unwrap_or(first_line);
+            output::write_cli_error("CliUsageError", cleaned, json_requested);
             exit_code(exit_codes::EXIT_USAGE_OR_VALIDATION)
         }
     }

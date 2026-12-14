@@ -115,14 +115,14 @@ description: "Task list for SPEC-001 — Monorepo, Core API Base y CLI Inicial (
 
 > **NOTE: Escribir primero estos tests y verificar que FALLAN antes de la implementacion**
 
-- [ ] T026 [P] [US3] Write Core API contract and error tests (`InvalidPath`, `RepoNotFound`, `BareRepositoryUnsupported`, `PermissionDenied` cleanup without orphan dirs, corrupted `.git` returning `GitError` without `panic!`, and `ErrorEnvelope` JSON structure) in `crates/gittracer-core/tests/contract_core_api.rs` and `crates/gittracer-core/tests/integration_repo.rs`
-- [ ] T027 [P] [US3] Write CLI contract tests for error exit codes `1`/`2`/`10` (invalid `clap` flags -> `1`, `[path]` vs `--repo` conflict -> `1`, missing path/file -> `1`, non-repo -> `2`, `bare` -> `2`, corrupted `.git`/unwritable `GITTRACER_DATA_DIR` -> `10`), empty `stdout` on errors, JSON `ErrorEnvelope` on `stderr` with `--json`, `NO_COLOR=1` ANSI suppression, and `--verbose` human vs `--json --verbose` output in `crates/gittracer-cli/tests/cli_contract.rs`
+- [X] T026 [P] [US3] Write Core API contract and error tests (`InvalidPath`, `RepoNotFound`, `BareRepositoryUnsupported`, `PermissionDenied` cleanup without orphan dirs, corrupted `.git` returning `GitError` without `panic!`, and `ErrorEnvelope` JSON structure) in `crates/gittracer-core/tests/contract_core_api.rs` and `crates/gittracer-core/tests/integration_repo.rs`
+- [X] T027 [P] [US3] Write CLI contract tests for error exit codes `1`/`2`/`10` (invalid `clap` flags -> `1`, `[path]` vs `--repo` conflict -> `1`, missing path/file -> `1`, non-repo -> `2`, `bare` -> `2`, corrupted `.git`/unwritable `GITTRACER_DATA_DIR` -> `10`), empty `stdout` on errors, JSON `ErrorEnvelope` on `stderr` with `--json`, `NO_COLOR=1` ANSI suppression, and `--verbose` human vs `--json --verbose` output in `crates/gittracer-cli/tests/cli_contract.rs`
 
 ### Implementation for User Story 3
 
-- [ ] T028 [US3] Harden `data_dir.rs` and `repo.rs` rollback cleanup on `PermissionDenied` / `IoError` and ensure exhaustive `git2::Error` -> `CoreError` mapping without `unwrap()`/`expect()` panics across public boundaries in `crates/gittracer-core/src/data_dir.rs` and `crates/gittracer-core/src/repo.rs`
-- [ ] T029 [US3] Implement `Cli::try_parse()` custom error handling normalizing `clap` usage errors and `[path]`/`--repo` conflicts to exit code `1` (`CliUsageError` JSON on `stderr` when `--json` is present) in `crates/gittracer-cli/src/main.rs` and `crates/gittracer-cli/src/exit_codes.rs`
-- [ ] T030 [US3] Implement `IsTerminal` + `NO_COLOR` gating, strict `stdout`/`stderr` separation, JSON `ErrorEnvelope` writer on `stderr`, and `--verbose` technical diagnostic section (`canonical_root`, `git_dir`, `data_dir`, `CORE_API_VERSION`, `feature_flags`, sorted `WorktreeEntry` paths) in `crates/gittracer-cli/src/output.rs`
+- [X] T028 [US3] Harden `data_dir.rs` and `repo.rs` rollback cleanup on `PermissionDenied` / `IoError` and ensure exhaustive `git2::Error` -> `CoreError` mapping without `unwrap()`/`expect()` panics across public boundaries in `crates/gittracer-core/src/data_dir.rs` and `crates/gittracer-core/src/repo.rs`
+- [X] T029 [US3] Implement `Cli::try_parse()` custom error handling normalizing `clap` usage errors and `[path]`/`--repo` conflicts to exit code `1` (`CliUsageError` JSON on `stderr` when `--json` is present) in `crates/gittracer-cli/src/main.rs` and `crates/gittracer-cli/src/exit_codes.rs`
+- [X] T030 [US3] Implement `IsTerminal` + `NO_COLOR` gating, strict `stdout`/`stderr` separation, JSON `ErrorEnvelope` writer on `stderr`, and `--verbose` technical diagnostic section (`canonical_root`, `git_dir`, `data_dir`, `CORE_API_VERSION`, `feature_flags`, sorted `WorktreeEntry` paths) in `crates/gittracer-cli/src/output.rs`
 
 **Checkpoint**: Todos los errores esperados, canales de terminal, `NO_COLOR` y `--verbose` cumplen `contracts/cli-contract.md` y `spec.md` sin `panic`.
 

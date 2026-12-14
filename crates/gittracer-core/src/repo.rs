@@ -36,6 +36,8 @@ struct HeadState {
 /// and atomically initializes or updates its isolated workspace outside `.git`.
 pub fn open_repo(path: &Path) -> Result<RepoHandle, CoreError> {
     let discovered = discover_non_bare_repo(path)?;
+    // Validate HEAD integrity (allowing unborn HEAD) before initializing any local workspace files.
+    let _ = read_head_state(&discovered.repo, &discovered.git_dir)?;
     let opened_at_utc = now_utc_iso8601();
     let data_dir = upsert_workspace_meta(
         &discovered.repo_id,
