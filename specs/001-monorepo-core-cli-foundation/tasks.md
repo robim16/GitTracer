@@ -152,9 +152,9 @@ description: "Task list for SPEC-001 — Monorepo, Core API Base y CLI Inicial (
 
 **Purpose**: Documentacion obligatoria, auditoria de guardarrailes/calidad de codigo y validacion final de extremo a extremo.
 
-- [ ] T035 [P] Update `README.md` with verified Stage 0 project layout, Rust/MSVC prerequisites, local CI commands, `gittracer open` / `gittracer status` CLI examples (`--json`, `--verbose`, `NO_COLOR`, `GITTRACER_DATA_DIR`), and `simple-linear` fixture usage
-- [ ] T036 Audit `crates/gittracer-core` and `crates/gittracer-cli` for zero `git` binary shell-outs, English identifiers/comments, Spanish user-facing strings, DRY helpers, and zero clippy/compiler warnings
-- [ ] T037 Run full `specs/001-monorepo-core-cli-foundation/quickstart.md` validation (materialize `simple-linear`, execute `scripts/ci-local.ps1`, run live smoke tests with compiled `target/release/gittracer` binary, and confirm `git status` keeps parent repo clean)
+- [X] T035 [P] Update `README.md` with verified Stage 0 project layout, Rust/MSVC prerequisites, local CI commands, `gittracer open` / `gittracer status` CLI examples (`--json`, `--verbose`, `NO_COLOR`, `GITTRACER_DATA_DIR`), and `simple-linear` fixture usage
+- [X] T036 Audit `crates/gittracer-core` and `crates/gittracer-cli` for zero `git` binary shell-outs, English identifiers/comments, Spanish user-facing strings, DRY helpers, and zero clippy/compiler warnings
+- [X] T037 Run full `specs/001-monorepo-core-cli-foundation/quickstart.md` validation (materialize `simple-linear`, execute `scripts/ci-local.ps1`, run live smoke tests with compiled `target/release/gittracer` binary, and confirm `git status` keeps parent repo clean)
 
 ---
 
