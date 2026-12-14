@@ -410,6 +410,39 @@ fn restore_writable(path: &Path, mut perms: fs::Permissions) {
 }
 
 #[test]
+fn simple_linear_fixture_matches_canonical_manifest_deterministically() {
+    let _data_dir = ScopedDataDir::new();
+    let manifest_raw = include_str!("../../../fixtures/repos/simple-linear.manifest.json");
+    let manifest: serde_json::Value =
+        serde_json::from_str(manifest_raw).expect("parse simple-linear.manifest.json");
+
+    let fixture = support::create_simple_linear_fixture();
+    let commits = manifest["commits"]
+        .as_array()
+        .expect("manifest commits array");
+    assert_eq!(commits.len(), 3);
+
+    for (idx, commit_entry) in commits.iter().enumerate() {
+        assert_eq!(
+            fixture.commit_hashes[idx],
+            commit_entry["hash"].as_str().expect("hash string"),
+            "commit #{idx} hash must match manifest deterministically"
+        );
+    }
+
+    let status = repo_status(&fixture.repo_path).expect("status on simple-linear");
+    assert_eq!(status.head_branch.as_deref(), manifest["branch"].as_str());
+    let head = status.head_commit.expect("head commit");
+    assert_eq!(head.hash, manifest["head"].as_str().expect("head hash"));
+    assert_eq!(
+        head.commit_time_utc,
+        commits[2]["timestamp_utc"]
+            .as_str()
+            .expect("head timestamp")
+    );
+}
+
+#[test]
 fn open_repo_simple_linear_creates_isolated_meta_without_touching_git() {
     let data_dir = ScopedDataDir::new();
     let fixture = support::create_simple_linear_fixture();

@@ -136,13 +136,13 @@ description: "Task list for SPEC-001 — Monorepo, Core API Base y CLI Inicial (
 
 ### Tests for User Story 4
 
-- [ ] T031 [P] [US4] Add cross-verification integration test asserting `support/mod.rs` `git2` fixture commits and UTC timestamps match `fixtures/repos/simple-linear.manifest.json` verbatim in `crates/gittracer-core/tests/integration_repo.rs`
+- [X] T031 [P] [US4] Add cross-verification integration test asserting `support/mod.rs` `git2` fixture commits and UTC timestamps match `fixtures/repos/simple-linear.manifest.json` verbatim in `crates/gittracer-core/tests/integration_repo.rs`
 
 ### Implementation for User Story 4
 
-- [ ] T032 [US4] Verify `fixtures/repos/generate_simple_linear.py` produces deterministic SHA-1 hashes matching `fixtures/repos/simple-linear.manifest.json` across repeated clean runs in offline mode (fixing line endings / `core.autocrlf = false` if needed)
-- [ ] T033 [P] [US4] Create local CI verification script `scripts/ci-local.ps1` running `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `cargo build --release --workspace`, and deterministic fixture regeneration check
-- [ ] T034 [P] [US4] Create CI workflow `.github/workflows/ci.yml` mirroring the local CI gates (`fmt`, `clippy`, `test`, `build --release`, fixture determinism)
+- [X] T032 [US4] Verify `fixtures/repos/generate_simple_linear.py` produces deterministic SHA-1 hashes matching `fixtures/repos/simple-linear.manifest.json` across repeated clean runs in offline mode (fixing line endings / `core.autocrlf = false` if needed)
+- [X] T033 [P] [US4] Create local CI verification script `scripts/ci-local.ps1` running `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `cargo build --release --workspace`, and deterministic fixture regeneration check
+- [X] T034 [P] [US4] Create CI workflow `.github/workflows/ci.yml` mirroring the local CI gates (`fmt`, `clippy`, `test`, `build --release`, fixture determinism)
 
 **Checkpoint**: Fixture determinista y compuerta de CI local/automatizada completados y verificados en entorno offline.
 

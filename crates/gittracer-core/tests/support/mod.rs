@@ -35,17 +35,17 @@ pub fn create_simple_linear_fixture() -> SimpleLinearFixture {
 
     let specs = [
         (
-            "chore: initialize project notes",
+            "chore: initialize project notes\n",
             1_767_261_600_i64, // 2026-01-01T10:00:00Z
             "line 1: initialize causal memory\n",
         ),
         (
-            "feat: add initial causal note",
+            "feat: add initial causal note\n",
             1_767_348_000_i64, // 2026-01-02T10:00:00Z
             "line 1: initialize causal memory\nline 2: track linear evolution\n",
         ),
         (
-            "docs: clarify linear milestone",
+            "docs: clarify linear milestone\n",
             1_767_434_400_i64, // 2026-01-03T10:00:00Z
             "line 1: initialize causal memory\nline 2: track linear evolution\nline 3: milestone verified\n",
         ),
