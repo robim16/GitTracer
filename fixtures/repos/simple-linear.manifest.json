@@ -1,0 +1,27 @@
+{
+  "fixture": "simple-linear",
+  "branch": "main",
+  "author_name": "GitTracer Fixture",
+  "author_email": "fixture@gittracer.dev",
+  "tracked_files": [
+    "notes.txt"
+  ],
+  "commits": [
+    {
+      "hash": "8ca74a365f5c1aabe4c516d11c0861c9be4dc554",
+      "message": "chore: initialize project notes",
+      "timestamp_utc": "2026-01-01T10:00:00Z"
+    },
+    {
+      "hash": "b16f008f1cd50c3c9990f33218d651b044b14d76",
+      "message": "feat: add initial causal note",
+      "timestamp_utc": "2026-01-02T10:00:00Z"
+    },
+    {
+      "hash": "323d5699c6ec845edaf005beeb01b4b2cf66ad18",
+      "message": "docs: clarify linear milestone",
+      "timestamp_utc": "2026-01-03T10:00:00Z"
+    }
+  ],
+  "head": "323d5699c6ec845edaf005beeb01b4b2cf66ad18"
+}

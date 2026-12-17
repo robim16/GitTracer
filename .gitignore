@@ -37,6 +37,9 @@ build/
 *.lancedb/
 .gittracer-data/
 
+# Materialized fixture repositories (contain embedded .git directories; scripts & manifests remain tracked)
+fixtures/repos/*/
+
 # OS & Editor artifacts
 .DS_Store
 Thumbs.db

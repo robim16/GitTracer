@@ -5,7 +5,7 @@
 **Etapa del plan**: Etapa 0 — Cimientos (Semanas 1–2)  
 **Precondición**: Ninguna (primer spec del proyecto)  
 **Created**: 2026-12-13  
-**Status**: Draft  
+**Status**: Completed  
 **Input**: User description: "SPEC-001 — 001-monorepo-core-cli-foundation: cimientos del monorepo Rust (gittracer-core y gittracer-cli), contratos fundacionales del Core (versionado semver CORE_API_VERSION, errores tipados sin panic en límites IPC, rutas normalizadas relativas al repositorio, marcas temporales UTC, feature flags internas apagadas por defecto para capacidades post-MVP), apertura y detección de repositorios Git locales (open_repo vía libgit2 sin shell-out), aislamiento local-first de datos por repositorio bajo el directorio de datos de la aplicación, comandos CLI iniciales `gittracer open [path]` y `gittracer status` (con flags `--repo`, `--json`, `--verbose`, soporte `NO_COLOR`, separación stdout/stderr y códigos de salida 0/1/2/10), más el fixture determinista `simple-linear` y validación de CI local."
 
 ---
