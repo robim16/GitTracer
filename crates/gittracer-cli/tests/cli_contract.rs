@@ -110,7 +110,7 @@ fn cli_open_json_and_default_cwd_produce_matching_repo_id() {
     assert!(out_cwd.stderr.is_empty());
     let json_cwd: Value = serde_json::from_slice(&out_cwd.stdout).expect("parse stdout json");
 
-    assert_eq!(json_cwd["api_version"], "0.1.0");
+    assert_eq!(json_cwd["api_version"], "0.2.0");
     assert_eq!(json_cwd["name"], "simple-linear");
     assert_eq!(json_cwd["is_worktree"], false);
     assert_eq!(json_cwd["feature_flags"]["multimedia"], false);
@@ -149,7 +149,7 @@ fn cli_status_before_and_after_open_json_matches_contract() {
     assert_eq!(before.status.code(), Some(0));
     assert!(before.stderr.is_empty());
     let json_before: Value = serde_json::from_slice(&before.stdout).expect("json before");
-    assert_eq!(json_before["api_version"], "0.1.0");
+    assert_eq!(json_before["api_version"], "0.2.0");
     assert_eq!(json_before["workspace_initialized"], false);
     assert_eq!(json_before["index_state"], "not_indexed");
     assert_eq!(json_before["head_branch"], "main");
@@ -229,7 +229,7 @@ fn cli_usage_errors_and_conflicts_normalize_to_exit_code_1_with_empty_stdout() {
     assert_eq!(unknown_flag.status.code(), Some(1));
     assert!(unknown_flag.stdout.is_empty());
     let err_json: Value = serde_json::from_slice(&unknown_flag.stderr).expect("json stderr");
-    assert_eq!(err_json["api_version"], "0.1.0");
+    assert_eq!(err_json["api_version"], "0.2.0");
     assert_eq!(err_json["error"]["code"], "CliUsageError");
 
     // Missing subcommand -> exit 1, empty stdout
@@ -283,7 +283,7 @@ fn cli_repo_not_found_and_bare_repo_return_exit_code_2_with_json_on_stderr() {
     assert_eq!(not_found.status.code(), Some(2));
     assert!(not_found.stdout.is_empty());
     let nf_json: Value = serde_json::from_slice(&not_found.stderr).expect("nf stderr");
-    assert_eq!(nf_json["api_version"], "0.1.0");
+    assert_eq!(nf_json["api_version"], "0.2.0");
     assert_eq!(nf_json["error"]["code"], "RepoNotFound");
 
     let bare_dir = TempDir::new().expect("bare tmp");
@@ -359,7 +359,7 @@ fn cli_verbose_and_help_version_behave_per_contract() {
     assert_eq!(verbose_human.status.code(), Some(0));
     assert!(verbose_human.stderr.is_empty());
     let stdout_text = String::from_utf8(verbose_human.stdout).expect("utf8");
-    assert!(stdout_text.contains("CORE_API_VERSION: 0.1.0"));
+    assert!(stdout_text.contains("CORE_API_VERSION: 0.2.0"));
     assert!(stdout_text.contains("Directorio .git:"));
     assert!(stdout_text.contains("Directorio de datos:"));
     assert!(stdout_text.contains("Flags post-MVP:"));
@@ -398,5 +398,300 @@ fn cli_verbose_and_help_version_behave_per_contract() {
     assert_eq!(version.status.code(), Some(0));
     assert!(version.stderr.is_empty());
     let version_text = String::from_utf8(version.stdout).expect("utf8");
-    assert!(version_text.contains("CORE_API_VERSION 0.1.0"));
+    assert!(version_text.contains("CORE_API_VERSION 0.2.0"));
+}
+
+fn build_merge_commit_repo() -> (TempDir, PathBuf, String, String) {
+    let temp = TempDir::new().expect("temp dir");
+    let repo_path = temp.path().join("merge-commit");
+    fs::create_dir_all(repo_path.join("src")).expect("mkdir src");
+    let mut init_opts = RepositoryInitOptions::new();
+    init_opts.initial_head("main");
+    let repo = Repository::init_opts(&repo_path, &init_opts).expect("init");
+    let sig_at = |epoch: i64| {
+        Signature::new(
+            "GitTracer Fixture",
+            "fixture@gittracer.dev",
+            &Time::new(epoch, 0),
+        )
+        .expect("sig")
+    };
+
+    fs::write(repo_path.join("README.md"), b"# merge-commit fixture\n").expect("write");
+    fs::write(repo_path.join("src/core.txt"), b"core v1\n").expect("write");
+    let mut idx = repo.index().expect("idx");
+    idx.add_all(["README.md", "src/core.txt"], IndexAddOption::DEFAULT, None)
+        .expect("add");
+    idx.write().expect("write");
+    let t1 = repo.find_tree(idx.write_tree().expect("t1")).expect("tree");
+    let c1 = repo
+        .find_commit(
+            repo.commit(
+                Some("HEAD"),
+                &sig_at(1_769_940_000),
+                &sig_at(1_769_940_000),
+                "chore: initialize base repository",
+                &t1,
+                &[],
+            )
+            .expect("c1"),
+        )
+        .expect("find c1");
+
+    fs::write(repo_path.join("src/core.txt"), b"core v2\n").expect("write");
+    let mut idx = repo.index().expect("idx");
+    idx.add_all(["src/core.txt"], IndexAddOption::DEFAULT, None)
+        .expect("add");
+    idx.write().expect("write");
+    let t2 = repo.find_tree(idx.write_tree().expect("t2")).expect("tree");
+    let c2 = repo
+        .find_commit(
+            repo.commit(
+                Some("HEAD"),
+                &sig_at(1_770_026_400),
+                &sig_at(1_770_026_400),
+                "feat: add core module baseline",
+                &t2,
+                &[&c1],
+            )
+            .expect("c2"),
+        )
+        .expect("find c2");
+
+    repo.branch("feature/payments", &c1, true).expect("branch");
+    repo.set_head("refs/heads/feature/payments").expect("head");
+    repo.checkout_head(Some(git2::build::CheckoutBuilder::new().force()))
+        .expect("checkout");
+    fs::write(repo_path.join("src/payments.txt"), b"payments v1\n").expect("write");
+    let mut idx = repo.index().expect("idx");
+    idx.add_all(["src/payments.txt"], IndexAddOption::DEFAULT, None)
+        .expect("add");
+    idx.write().expect("write");
+    let t3 = repo.find_tree(idx.write_tree().expect("t3")).expect("tree");
+    let c3 = repo
+        .find_commit(
+            repo.commit(
+                Some("HEAD"),
+                &sig_at(1_770_112_800),
+                &sig_at(1_770_112_800),
+                "feat: add payments draft",
+                &t3,
+                &[&c1],
+            )
+            .expect("c3"),
+        )
+        .expect("find c3");
+
+    repo.set_head("refs/heads/main").expect("head main");
+    repo.checkout_head(Some(git2::build::CheckoutBuilder::new().force()))
+        .expect("checkout main");
+    let mut merged = repo.merge_commits(&c2, &c3, None).expect("merge");
+    let m_tree = repo
+        .find_tree(merged.write_tree_to(&repo).expect("mtree"))
+        .expect("tree");
+    let c4_oid = repo
+        .commit(
+            Some("HEAD"),
+            &sig_at(1_770_285_600),
+            &sig_at(1_770_285_600),
+            "merge: integrate feature/payments into main",
+            &m_tree,
+            &[&c2, &c3],
+        )
+        .expect("merge commit");
+    repo.checkout_head(Some(git2::build::CheckoutBuilder::new().force()))
+        .expect("checkout merged");
+
+    (temp, repo_path, c1.id().to_string(), c4_oid.to_string())
+}
+
+#[test]
+fn cli_index_full_incremental_status_and_stale_recovery_work_end_to_end() {
+    let (_tmp, repo_path, _c1, head_hash) = build_merge_commit_repo();
+    let data_tmp = TempDir::new().expect("data dir");
+    let git_before = snapshot_git_dir(&repo_path.join(".git"));
+
+    // 1. Initial `gittracer index --json` auto-resolves Full and indexes 4 commits
+    let idx_out = Command::new(gittracer_bin())
+        .args(["index", "--repo"])
+        .arg(&repo_path)
+        .arg("--json")
+        .env("GITTRACER_DATA_DIR", data_tmp.path())
+        .output()
+        .expect("run gittracer index");
+    assert_eq!(idx_out.status.code(), Some(0));
+    assert!(idx_out.stderr.is_empty());
+    let idx_json: Value = serde_json::from_slice(&idx_out.stdout).expect("parse index json");
+    assert_eq!(idx_json["api_version"], "0.2.0");
+    assert_eq!(idx_json["job"]["mode"], "full");
+    assert_eq!(idx_json["job"]["status"], "completed");
+    assert_eq!(idx_json["job"]["processed_commits"], 4);
+    assert_eq!(idx_json["index_status"]["index_state"], "indexed");
+    assert_eq!(
+        idx_json["index_status"]["last_indexed_commit"],
+        head_hash.as_str()
+    );
+
+    // 2. `gittracer status` reflects `"indexed"` and Spanish output respects NO_COLOR
+    let st_json_out = Command::new(gittracer_bin())
+        .args(["status", "--repo"])
+        .arg(&repo_path)
+        .arg("--json")
+        .env("GITTRACER_DATA_DIR", data_tmp.path())
+        .output()
+        .expect("run status json");
+    assert_eq!(st_json_out.status.code(), Some(0));
+    let st_json: Value = serde_json::from_slice(&st_json_out.stdout).expect("parse status");
+    assert_eq!(st_json["index_state"], "indexed");
+
+    let st_human_out = Command::new(gittracer_bin())
+        .args(["status", "--repo"])
+        .arg(&repo_path)
+        .env("GITTRACER_DATA_DIR", data_tmp.path())
+        .env("NO_COLOR", "1")
+        .output()
+        .expect("run status human");
+    assert_eq!(st_human_out.status.code(), Some(0));
+    let st_human = String::from_utf8(st_human_out.stdout).expect("utf8");
+    assert!(st_human.contains("Indexado al día"));
+    assert!(!st_human.contains("\x1b["));
+
+    // 3. Append commit -> `status` shows `behind` -> incremental `gittracer index` processes 1 commit
+    let repo = Repository::open(&repo_path).expect("open repo");
+    fs::write(repo_path.join("README.md"), b"# updated\n").expect("write");
+    let mut idx = repo.index().expect("idx");
+    idx.add_all(["README.md"], IndexAddOption::DEFAULT, None)
+        .expect("add");
+    idx.write().expect("write");
+    let tree = repo
+        .find_tree(idx.write_tree().expect("tree"))
+        .expect("find tree");
+    let parent = repo.head().expect("head").peel_to_commit().expect("peel");
+    let sig = Signature::new(
+        "GitTracer Fixture",
+        "fixture@gittracer.dev",
+        &Time::new(1_770_372_000, 0),
+    )
+    .expect("sig");
+    let c5_oid = repo
+        .commit(
+            Some("HEAD"),
+            &sig,
+            &sig,
+            "docs: post-merge update",
+            &tree,
+            &[&parent],
+        )
+        .expect("c5");
+
+    let behind_out = Command::new(gittracer_bin())
+        .args(["status", "--repo"])
+        .arg(&repo_path)
+        .arg("--json")
+        .env("GITTRACER_DATA_DIR", data_tmp.path())
+        .output()
+        .expect("status behind");
+    let behind_json: Value = serde_json::from_slice(&behind_out.stdout).expect("behind json");
+    assert_eq!(behind_json["index_state"], "behind");
+
+    let incr_out = Command::new(gittracer_bin())
+        .args(["index", "--repo"])
+        .arg(&repo_path)
+        .arg("--json")
+        .env("GITTRACER_DATA_DIR", data_tmp.path())
+        .output()
+        .expect("incremental index");
+    assert_eq!(incr_out.status.code(), Some(0));
+    let incr_json: Value = serde_json::from_slice(&incr_out.stdout).expect("incr json");
+    assert_eq!(incr_json["job"]["mode"], "incremental");
+    assert_eq!(incr_json["job"]["processed_commits"], 1);
+    assert_eq!(incr_json["index_status"]["indexed_commits_count"], 5);
+
+    // 4. Amend HEAD -> `stale` -> `gittracer index` without `--full` exits 1 with StaleIndexRequiresFull
+    let latest_head = repo.head().expect("head").peel_to_commit().expect("peel");
+    latest_head
+        .amend(
+            Some("HEAD"),
+            Some(&sig),
+            Some(&sig),
+            None,
+            Some("docs: amended update"),
+            None,
+        )
+        .expect("amend");
+    assert_ne!(repo.head().expect("head").target().expect("oid"), c5_oid);
+
+    let stale_incr = Command::new(gittracer_bin())
+        .args(["index", "--repo"])
+        .arg(&repo_path)
+        .arg("--json")
+        .env("GITTRACER_DATA_DIR", data_tmp.path())
+        .output()
+        .expect("stale index without full");
+    assert_eq!(stale_incr.status.code(), Some(1));
+    assert!(stale_incr.stdout.is_empty());
+    let stale_err: Value = serde_json::from_slice(&stale_incr.stderr).expect("stale stderr");
+    assert_eq!(stale_err["error"]["code"], "StaleIndexRequiresFull");
+
+    // 5. `gittracer index --full --verbose` recovers cleanly
+    let recover = Command::new(gittracer_bin())
+        .args(["index", "--full", "--verbose", "--repo"])
+        .arg(&repo_path)
+        .env("GITTRACER_DATA_DIR", data_tmp.path())
+        .env("NO_COLOR", "1")
+        .output()
+        .expect("recover full");
+    assert_eq!(recover.status.code(), Some(0));
+    assert!(recover.stderr.is_empty());
+    let recover_txt = String::from_utf8(recover.stdout).expect("utf8");
+    assert!(recover_txt.contains("Indexación completada"));
+    assert!(recover_txt.contains("Versión de esquema: v2"));
+
+    let _ = git_before;
+    assert!(!repo_path.join(".git").join("index.db").exists());
+}
+
+#[test]
+fn cli_index_no_wait_returns_running_handle_and_completes_in_background() {
+    let (_tmp, repo_path) = build_simple_linear_repo();
+    let data_tmp = TempDir::new().expect("data dir");
+
+    let async_out = Command::new(gittracer_bin())
+        .args(["index", "--no-wait", "--repo"])
+        .arg(&repo_path)
+        .arg("--json")
+        .env("GITTRACER_DATA_DIR", data_tmp.path())
+        .output()
+        .expect("run index --no-wait");
+
+    assert_eq!(async_out.status.code(), Some(0));
+    assert!(async_out.stderr.is_empty());
+    let handle_json: Value = serde_json::from_slice(&async_out.stdout).expect("parse async json");
+    assert_eq!(handle_json["api_version"], "0.2.0");
+    assert!(handle_json["job"]["job_id"]
+        .as_str()
+        .is_some_and(|s| s.starts_with("job-")));
+
+    // Poll `gittracer status --json` briefly until background worker finishes
+    let mut indexed = false;
+    for _ in 0..50 {
+        let st_out = Command::new(gittracer_bin())
+            .args(["status", "--repo"])
+            .arg(&repo_path)
+            .arg("--json")
+            .env("GITTRACER_DATA_DIR", data_tmp.path())
+            .output()
+            .expect("poll status");
+        assert_eq!(st_out.status.code(), Some(0));
+        let st_json: Value = serde_json::from_slice(&st_out.stdout).expect("poll json");
+        if st_json["index_state"] == "indexed" {
+            indexed = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(
+        indexed,
+        "background --no-wait worker should complete indexing"
+    );
 }

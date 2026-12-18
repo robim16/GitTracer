@@ -39,10 +39,39 @@ pub fn resolve_app_data_dir() -> Result<PathBuf, CoreError> {
     Ok(normalize_host_path(&os_local.join("gittracer")))
 }
 
+/// Filename storing the per-repository SQLite index inside `<app_data_dir>/repos/<repo_id>/`.
+pub const INDEX_DB_FILENAME: &str = "index.db";
+
 /// Computes the isolated repository workspace path `<app_data_dir>/repos/<repo_id>`.
 pub fn resolve_repo_data_dir(repo_id: &str) -> Result<PathBuf, CoreError> {
     let app_dir = resolve_app_data_dir()?;
     Ok(normalize_host_path(&app_dir.join("repos").join(repo_id)))
+}
+
+/// Computes the per-repository SQLite index file path `<app_data_dir>/repos/<repo_id>/index.db`.
+pub fn resolve_index_db_path(repo_id: &str) -> Result<PathBuf, CoreError> {
+    let repo_dir = resolve_repo_data_dir(repo_id)?;
+    Ok(normalize_host_path(&repo_dir.join(INDEX_DB_FILENAME)))
+}
+
+/// Removes the isolated repository directory `<app_data_dir>/repos/<repo_id>/` idempotently.
+/// Never touches `.git` or the repository working tree.
+pub fn remove_repo_data_dir(repo_id: &str) -> Result<(PathBuf, bool), CoreError> {
+    let repo_dir = resolve_repo_data_dir(repo_id)?;
+    match fs::symlink_metadata(&repo_dir) {
+        Ok(meta) => {
+            if meta.is_dir() {
+                fs::remove_dir_all(&repo_dir)
+                    .map_err(|err| map_io_error(&err, &repo_dir, "remove_repo_data_dir"))?;
+            } else {
+                fs::remove_file(&repo_dir)
+                    .map_err(|err| map_io_error(&err, &repo_dir, "remove_repo_data_file"))?;
+            }
+            Ok((repo_dir, true))
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok((repo_dir, false)),
+        Err(err) => Err(map_io_error(&err, &repo_dir, "inspect_repo_data_dir")),
+    }
 }
 
 /// Checks whether `<data_dir>/repo-meta.json` exists and is valid without creating directories.

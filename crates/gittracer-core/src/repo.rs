@@ -5,9 +5,9 @@ use git2::{ErrorClass, ErrorCode, Repository, StatusOptions, StatusShow};
 
 use crate::data_dir::{read_workspace_initialized, upsert_workspace_meta};
 use crate::error::{map_io_error, CoreError};
+use crate::indexer::read_index_state_for_repo;
 use crate::model::{
-    HeadCommit, IndexState, RepoHandle, RepoStatus, WorktreeEntry, WorktreeEntryKind,
-    WorktreeSummary,
+    HeadCommit, RepoHandle, RepoStatus, WorktreeEntry, WorktreeEntryKind, WorktreeSummary,
 };
 use crate::normalize::{
     canonicalize_existing_dir, derive_repo_id, host_path_to_string, normalize_host_path,
@@ -16,20 +16,20 @@ use crate::normalize::{
 use crate::time_utc::{format_unix_seconds_utc, now_utc_iso8601};
 use crate::version::{FeatureFlags, CORE_API_VERSION};
 
-struct DiscoveredRepo {
-    repo: Repository,
-    repo_id: String,
-    name: String,
-    canonical_root: PathBuf,
-    git_dir: PathBuf,
-    is_worktree: bool,
+pub(crate) struct DiscoveredRepo {
+    pub(crate) repo: Repository,
+    pub(crate) repo_id: String,
+    pub(crate) name: String,
+    pub(crate) canonical_root: PathBuf,
+    pub(crate) git_dir: PathBuf,
+    pub(crate) is_worktree: bool,
 }
 
-struct HeadState {
-    head_branch: Option<String>,
-    is_unborn: bool,
-    is_detached: bool,
-    head_commit: Option<HeadCommit>,
+pub(crate) struct HeadState {
+    pub(crate) head_branch: Option<String>,
+    pub(crate) is_unborn: bool,
+    pub(crate) is_detached: bool,
+    pub(crate) head_commit: Option<HeadCommit>,
 }
 
 /// Opens a local Git repository via `libgit2` (without shell-out), validates that it is non-bare,
@@ -66,6 +66,7 @@ pub fn repo_status(path: &Path) -> Result<RepoStatus, CoreError> {
     let discovered = discover_non_bare_repo(path)?;
     let (data_dir, workspace_initialized) = read_workspace_initialized(&discovered.repo_id)?;
     let head_state = read_head_state(&discovered.repo, &discovered.git_dir)?;
+    let index_state = read_index_state_for_repo(&discovered, head_state.head_commit.as_ref())?;
     let worktree = read_worktree_summary(&discovered.repo, &discovered.canonical_root)?;
     let checked_at_utc = now_utc_iso8601();
 
@@ -78,7 +79,7 @@ pub fn repo_status(path: &Path) -> Result<RepoStatus, CoreError> {
         is_worktree: discovered.is_worktree,
         data_dir: host_path_to_string(&data_dir),
         workspace_initialized,
-        index_state: IndexState::NotIndexed,
+        index_state,
         head_branch: head_state.head_branch,
         is_unborn: head_state.is_unborn,
         is_detached: head_state.is_detached,
@@ -89,7 +90,7 @@ pub fn repo_status(path: &Path) -> Result<RepoStatus, CoreError> {
     })
 }
 
-fn discover_non_bare_repo(path: &Path) -> Result<DiscoveredRepo, CoreError> {
+pub(crate) fn discover_non_bare_repo(path: &Path) -> Result<DiscoveredRepo, CoreError> {
     let canonical_input = canonicalize_existing_dir(path)?;
     let repo = Repository::discover(&canonical_input).map_err(|err| {
         if err.code() == ErrorCode::NotFound {
@@ -134,7 +135,7 @@ fn discover_non_bare_repo(path: &Path) -> Result<DiscoveredRepo, CoreError> {
     })
 }
 
-fn read_head_state(repo: &Repository, git_dir: &Path) -> Result<HeadState, CoreError> {
+pub(crate) fn read_head_state(repo: &Repository, git_dir: &Path) -> Result<HeadState, CoreError> {
     match repo.head() {
         Ok(reference) => {
             let is_detached = repo
@@ -279,7 +280,7 @@ fn read_worktree_summary(
     })
 }
 
-fn map_git_error(err: &git2::Error, target: &Path, operation: &str) -> CoreError {
+pub(crate) fn map_git_error(err: &git2::Error, target: &Path, operation: &str) -> CoreError {
     let msg_lower = err.message().to_ascii_lowercase();
     if err.class() == ErrorClass::Os
         && (msg_lower.contains("permission denied") || msg_lower.contains("access is denied"))

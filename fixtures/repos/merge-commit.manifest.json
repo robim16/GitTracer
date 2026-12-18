@@ -1,0 +1,68 @@
+{
+  "fixture": "merge-commit",
+  "branch": "main",
+  "feature_branch": "feature/payments",
+  "author_name": "GitTracer Fixture",
+  "author_email": "fixture@gittracer.dev",
+  "tracked_files": [
+    "README.md",
+    "src/core.txt",
+    "src/payments.txt"
+  ],
+  "commits": [
+    {
+      "hash": "3babe22afa8340bf2a1d9493b6205eba1c861760",
+      "message": "chore: initialize base repository",
+      "timestamp_utc": "2026-02-01T10:00:00Z",
+      "parents": [],
+      "is_merge": false
+    },
+    {
+      "hash": "2e26da8f28aacf2b47c17ba7a11e7952b9c66fef",
+      "message": "feat: add core module baseline",
+      "timestamp_utc": "2026-02-02T10:00:00Z",
+      "parents": [
+        "3babe22afa8340bf2a1d9493b6205eba1c861760"
+      ],
+      "is_merge": false
+    },
+    {
+      "hash": "16bd72f813ffc8b7d265ac12f95bdaa5bbc0384c",
+      "message": "feat: add payments draft",
+      "timestamp_utc": "2026-02-03T10:00:00Z",
+      "parents": [
+        "3babe22afa8340bf2a1d9493b6205eba1c861760"
+      ],
+      "is_merge": false
+    },
+    {
+      "hash": "10cae6e1e16bdd5a41b525f22ab13975c0f0b116",
+      "message": "fix: refine payments calculation",
+      "timestamp_utc": "2026-02-04T10:00:00Z",
+      "parents": [
+        "16bd72f813ffc8b7d265ac12f95bdaa5bbc0384c"
+      ],
+      "is_merge": false
+    },
+    {
+      "hash": "d27e11d5dac2e79a8d285b84517023b1796d8e10",
+      "message": "merge: integrate feature/payments into main",
+      "timestamp_utc": "2026-02-05T10:00:00Z",
+      "parents": [
+        "2e26da8f28aacf2b47c17ba7a11e7952b9c66fef",
+        "10cae6e1e16bdd5a41b525f22ab13975c0f0b116"
+      ],
+      "is_merge": true
+    },
+    {
+      "hash": "09626bf242b45b886374d7a8973c544d33fa3c8a",
+      "message": "docs: document merged architecture",
+      "timestamp_utc": "2026-02-06T10:00:00Z",
+      "parents": [
+        "d27e11d5dac2e79a8d285b84517023b1796d8e10"
+      ],
+      "is_merge": false
+    }
+  ],
+  "head": "09626bf242b45b886374d7a8973c544d33fa3c8a"
+}

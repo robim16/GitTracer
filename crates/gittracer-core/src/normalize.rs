@@ -179,6 +179,24 @@ pub fn derive_repo_id(canonical_root: &Path) -> String {
     format!("{slug}-{hex_prefix}")
 }
 
+/// Derives a deterministic provisional `file_id` (`f-<sha256_16>`) from `(repo_id, normalized_path)`
+/// prior to rename-tracking lineage introduced in SPEC-003.
+#[must_use]
+pub fn derive_provisional_file_id(repo_id: &str, normalized_path: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(repo_id.as_bytes());
+    hasher.update(b":");
+    hasher.update(normalized_path.as_bytes());
+    let digest = hasher.finalize();
+
+    let mut hex_prefix = String::with_capacity(16);
+    for byte in digest.iter().take(8) {
+        hex_prefix.push(hex_nibble(byte >> 4));
+        hex_prefix.push(hex_nibble(byte & 0x0f));
+    }
+    format!("f-{hex_prefix}")
+}
+
 const fn hex_nibble(nibble: u8) -> char {
     match nibble {
         0..=9 => (b'0' + nibble) as char,

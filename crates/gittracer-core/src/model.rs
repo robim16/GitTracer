@@ -10,11 +10,42 @@ pub const WORKSPACE_META_SCHEMA_VERSION: u32 = 1;
 /// Filename storing Stage 0 workspace metadata inside `<app_data_dir>/repos/<repo_id>/`.
 pub const WORKSPACE_META_FILENAME: &str = "repo-meta.json";
 
-/// Index state reported by [`RepoStatus`]. In Stage 0 this is always `"not_indexed"`.
+/// Index state reported by [`RepoStatus`] and [`IndexStatus`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum IndexState {
     NotIndexed,
+    Indexed,
+    Behind,
+    Stale,
+    Indexing,
+}
+
+/// Mode requested for repository indexing via [`crate::reindex`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IndexMode {
+    Full,
+    Incremental,
+}
+
+/// Lifecycle status of a background indexing job stored in `index_jobs`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IndexJobStatus {
+    Running,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+/// Reason why an existing local index is classified as [`IndexState::Stale`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StaleReason {
+    LastCommitMissing,
+    HistoryDivergedOrRewritten,
+    UnbornHeadMismatch,
 }
 
 /// Classification of a changed or untracked file entry in the working tree.
@@ -113,4 +144,59 @@ pub struct LocalRepoWorkspace {
     pub is_worktree: bool,
     pub created_at_utc: String,
     pub last_opened_at_utc: String,
+}
+
+/// Progress and lifecycle snapshot of a job persisted in `index_jobs`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct IndexJobInfo {
+    pub job_id: String,
+    pub repo_id: String,
+    pub mode: IndexMode,
+    pub status: IndexJobStatus,
+    pub processed_commits: u64,
+    pub total_commits: Option<u64>,
+    pub progress: f64,
+    pub error: Option<String>,
+    pub started_at_utc: String,
+    pub finished_at_utc: Option<String>,
+}
+
+/// Non-blocking handle returned immediately by [`crate::reindex`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct IndexJobHandle {
+    pub api_version: String,
+    pub repo_id: String,
+    pub job: IndexJobInfo,
+}
+
+/// Read-only status snapshot of the local SQLite history index.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct IndexStatus {
+    pub api_version: String,
+    pub repo_id: String,
+    pub canonical_root: String,
+    pub data_dir: String,
+    pub db_path: String,
+    pub db_exists: bool,
+    pub schema_version: Option<u32>,
+    pub index_state: IndexState,
+    pub last_indexed_commit: Option<String>,
+    pub head_commit: Option<HeadCommit>,
+    pub indexed_commits_count: u64,
+    pub indexed_files_count: u64,
+    pub is_stale: bool,
+    pub stale_reason: Option<StaleReason>,
+    pub active_job: Option<IndexJobInfo>,
+    pub last_job: Option<IndexJobInfo>,
+    pub checked_at_utc: String,
+}
+
+/// Result returned when removing a repository's isolated local data and index.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoveRepoIndexResult {
+    pub api_version: String,
+    pub repo_id: String,
+    pub data_dir: String,
+    pub removed: bool,
+    pub removed_at_utc: String,
 }

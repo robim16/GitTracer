@@ -5,16 +5,21 @@
 )]
 
 pub mod data_dir;
+pub mod db;
 pub mod error;
+pub mod indexer;
 pub mod model;
 pub mod normalize;
 pub mod repo;
 pub mod time_utc;
 pub mod version;
 
+pub use db::migrations::CURRENT_SCHEMA_VERSION;
 pub use error::{CoreError, ErrorBody, ErrorEnvelope};
+pub use indexer::{get_index_job, index_status, reindex, remove_repo_index, wait_for_index_job};
 pub use model::{
-    HeadCommit, IndexState, LocalRepoWorkspace, RepoHandle, RepoStatus, WorktreeEntry,
+    HeadCommit, IndexJobHandle, IndexJobInfo, IndexJobStatus, IndexMode, IndexState, IndexStatus,
+    LocalRepoWorkspace, RemoveRepoIndexResult, RepoHandle, RepoStatus, StaleReason, WorktreeEntry,
     WorktreeEntryKind, WorktreeSummary, WORKSPACE_META_FILENAME, WORKSPACE_META_SCHEMA_VERSION,
 };
 pub use repo::{open_repo, repo_status};

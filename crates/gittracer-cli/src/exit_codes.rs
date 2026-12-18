@@ -20,13 +20,18 @@ pub const EXIT_INTERNAL_CORE_OR_IO: i32 = 10;
 #[must_use]
 pub const fn exit_code_for_core_error(err: &CoreError) -> i32 {
     match err {
-        CoreError::InvalidPath { .. } => EXIT_USAGE_OR_VALIDATION,
-        CoreError::RepoNotFound { .. } | CoreError::BareRepositoryUnsupported { .. } => {
-            EXIT_NOT_FOUND_OR_UNSUPPORTED
-        }
+        CoreError::InvalidPath { .. }
+        | CoreError::StaleIndexRequiresFull { .. }
+        | CoreError::IndexJobInProgress { .. } => EXIT_USAGE_OR_VALIDATION,
+        CoreError::RepoNotFound { .. }
+        | CoreError::BareRepositoryUnsupported { .. }
+        | CoreError::NotIndexed { .. }
+        | CoreError::IndexJobNotFound { .. } => EXIT_NOT_FOUND_OR_UNSUPPORTED,
         CoreError::PermissionDenied { .. }
         | CoreError::IoError { .. }
-        | CoreError::GitError { .. } => EXIT_INTERNAL_CORE_OR_IO,
+        | CoreError::GitError { .. }
+        | CoreError::IndexCorrupted { .. }
+        | CoreError::UnsupportedSchemaVersion { .. } => EXIT_INTERNAL_CORE_OR_IO,
     }
 }
 
