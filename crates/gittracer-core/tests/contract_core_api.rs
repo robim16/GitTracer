@@ -10,7 +10,7 @@ fn core_api_version_is_valid_semver() {
             "SemVer segment must be numeric: {part}"
         );
     }
-    assert_eq!(CORE_API_VERSION, "0.1.0");
+    assert_eq!(CORE_API_VERSION, "0.2.0");
 }
 
 #[test]
@@ -67,6 +67,30 @@ fn all_core_error_variants_serialize_cleanly_without_panic() {
             klass: 4,
             message: "corrupt reference".to_owned(),
         },
+        CoreError::NotIndexed {
+            path: "/tmp/unindexed".to_owned(),
+        },
+        CoreError::StaleIndexRequiresFull {
+            repo_id: "repo-123".to_owned(),
+            reason: "historial reescrito".to_owned(),
+        },
+        CoreError::IndexJobInProgress {
+            repo_id: "repo-123".to_owned(),
+            job_id: "job-1".to_owned(),
+        },
+        CoreError::IndexJobNotFound {
+            repo_id: "repo-123".to_owned(),
+            job_id: "job-404".to_owned(),
+        },
+        CoreError::IndexCorrupted {
+            db_path: "/tmp/index.db".to_owned(),
+            reason: "checksum inválido".to_owned(),
+        },
+        CoreError::UnsupportedSchemaVersion {
+            db_path: "/tmp/index.db".to_owned(),
+            found_version: 99,
+            max_supported_version: 2,
+        },
     ];
 
     let expected_codes = [
@@ -76,6 +100,12 @@ fn all_core_error_variants_serialize_cleanly_without_panic() {
         "PermissionDenied",
         "IoError",
         "GitError",
+        "NotIndexed",
+        "StaleIndexRequiresFull",
+        "IndexJobInProgress",
+        "IndexJobNotFound",
+        "IndexCorrupted",
+        "UnsupportedSchemaVersion",
     ];
 
     for (err, expected_code) in variants.iter().zip(expected_codes.iter()) {
