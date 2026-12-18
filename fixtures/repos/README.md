@@ -1,8 +1,8 @@
 # Fixtures de Repositorios — gitTracer
 
-Este directorio contiene los generadores deterministas y manifiestos de verificación para los repositorios Git de prueba utilizados en `SPEC-001` y etapas posteriores.
+Este directorio contiene los generadores deterministas y manifiestos de verificación para los repositorios Git de prueba utilizados en `SPEC-001`, `SPEC-002` y etapas posteriores.
 
-> **Higiene de Git**: Las carpetas materializadas con `.git` interno (como `fixtures/repos/simple-linear/`) están excluidas en el `.gitignore` raíz para evitar repositorios Git anidados; los scripts generadores y manifiestos (`*.py`, `*.manifest.json`) sí se versionan.
+> **Higiene de Git**: Las carpetas materializadas con `.git` interno (como `fixtures/repos/simple-linear/` y `fixtures/repos/merge-commit/`) están excluidas en el `.gitignore` raíz para evitar repositorios Git anidados; los scripts generadores y manifiestos (`*.py`, `*.manifest.json`) sí se versionan.
 
 ## `simple-linear` (`SPEC-001`)
 
@@ -12,4 +12,14 @@ Repositorio lineal de un solo archivo (`notes.txt`) con 3 commits secuenciales s
 
 ```powershell
 python fixtures/repos/generate_simple_linear.py --verify
+```
+
+## `merge-commit` (`SPEC-002`)
+
+Repositorio ramificado de 6 commits sobre `main` + rama `feature/payments` fusionada con `--no-ff` (`is_merge = true`, 2 padres), autoría fija (`GitTracer Fixture <fixture@gittracer.dev>`), marcas UTC deterministas y 3 archivos rastreados (`README.md`, `src/core.txt`, `src/payments.txt`).
+
+### Regenerar y verificar determinismo
+
+```powershell
+python fixtures/repos/generate_merge_commit.py --verify
 ```
