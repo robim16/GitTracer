@@ -38,6 +38,38 @@ pub enum CoreError {
         klass: i32,
         message: String,
     },
+
+    /// The repository has not been indexed in local SQLite yet.
+    #[error(
+        "El repositorio en '{path}' aún no ha sido indexado. Ejecuta 'gittracer index' primero."
+    )]
+    NotIndexed { path: String },
+
+    /// Incremental indexing was requested on a stale index whose history diverged or lost objects.
+    #[error("El índice del repositorio '{repo_id}' está desactualizado (stale): {reason}. Ejecuta una reindexación completa con '--full'.")]
+    StaleIndexRequiresFull { repo_id: String, reason: String },
+
+    /// Another indexing job is already running for the same repository.
+    #[error(
+        "Ya existe un trabajo de indexación activo ('{job_id}') para el repositorio '{repo_id}'."
+    )]
+    IndexJobInProgress { repo_id: String, job_id: String },
+
+    /// The requested index job identifier was not found in `index_jobs`.
+    #[error("No se encontró el trabajo de indexación '{job_id}' para el repositorio '{repo_id}'.")]
+    IndexJobNotFound { repo_id: String, job_id: String },
+
+    /// The local SQLite index database is corrupted or structurally inconsistent.
+    #[error("La base de datos del índice en '{db_path}' está dañada: {reason}. Ejecuta 'gittracer index --full' para reconstruirla.")]
+    IndexCorrupted { db_path: String, reason: String },
+
+    /// The local SQLite index database has a newer schema version than supported by this binary.
+    #[error("La base de datos del índice en '{db_path}' usa una versión de esquema futura (v{found_version}, máxima soportada v{max_supported_version}).")]
+    UnsupportedSchemaVersion {
+        db_path: String,
+        found_version: u32,
+        max_supported_version: u32,
+    },
 }
 
 /// Machine-readable JSON error envelope emitted by Core IPC boundaries and CLI `--json` errors.
@@ -86,6 +118,12 @@ impl CoreError {
             Self::PermissionDenied { .. } => "PermissionDenied",
             Self::IoError { .. } => "IoError",
             Self::GitError { .. } => "GitError",
+            Self::NotIndexed { .. } => "NotIndexed",
+            Self::StaleIndexRequiresFull { .. } => "StaleIndexRequiresFull",
+            Self::IndexJobInProgress { .. } => "IndexJobInProgress",
+            Self::IndexJobNotFound { .. } => "IndexJobNotFound",
+            Self::IndexCorrupted { .. } => "IndexCorrupted",
+            Self::UnsupportedSchemaVersion { .. } => "UnsupportedSchemaVersion",
         }
     }
 
@@ -94,14 +132,33 @@ impl CoreError {
     pub fn to_envelope(&self) -> ErrorEnvelope {
         let details = match self {
             Self::InvalidPath { path, reason } => Some(json!({ "path": path, "reason": reason })),
-            Self::RepoNotFound { path } | Self::BareRepositoryUnsupported { path } => {
-                Some(json!({ "path": path }))
-            }
+            Self::RepoNotFound { path }
+            | Self::BareRepositoryUnsupported { path }
+            | Self::NotIndexed { path } => Some(json!({ "path": path })),
             Self::PermissionDenied { path, operation } => {
                 Some(json!({ "path": path, "operation": operation }))
             }
             Self::IoError { operation, .. } => Some(json!({ "operation": operation })),
             Self::GitError { code, klass, .. } => Some(json!({ "git_code": code, "klass": klass })),
+            Self::StaleIndexRequiresFull { repo_id, reason } => {
+                Some(json!({ "repo_id": repo_id, "reason": reason }))
+            }
+            Self::IndexJobInProgress { repo_id, job_id }
+            | Self::IndexJobNotFound { repo_id, job_id } => {
+                Some(json!({ "repo_id": repo_id, "job_id": job_id }))
+            }
+            Self::IndexCorrupted { db_path, reason } => {
+                Some(json!({ "db_path": db_path, "reason": reason }))
+            }
+            Self::UnsupportedSchemaVersion {
+                db_path,
+                found_version,
+                max_supported_version,
+            } => Some(json!({
+                "db_path": db_path,
+                "found_version": found_version,
+                "max_supported_version": max_supported_version
+            })),
         };
         ErrorEnvelope::new(self.code(), self.to_string(), details)
     }

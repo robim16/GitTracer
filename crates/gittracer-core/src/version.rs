@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 /// Semantic version of the public `gittracer-core` contract.
 /// Breaking contract changes MUST increment the MAJOR component.
-pub const CORE_API_VERSION: &str = "0.1.0";
+pub const CORE_API_VERSION: &str = "0.2.0";
 
 /// Internal feature flags for post-MVP capabilities.
 /// All post-MVP flags remain disabled (`false`) by default in Stage 0.
