@@ -1,7 +1,11 @@
 use std::env;
 use std::io::{self, IsTerminal, Write};
 
-use gittracer_core::{CoreError, ErrorEnvelope, RepoHandle, RepoStatus, WorktreeEntryKind};
+use gittracer_core::{
+    CoreError, ErrorEnvelope, IndexJobHandle, IndexJobInfo, IndexMode, IndexState, IndexStatus,
+    RepoHandle, RepoStatus, WorktreeEntryKind,
+};
+use serde::Serialize;
 
 /// Determines whether ANSI color formatting is allowed on the given output stream.
 #[must_use]
@@ -41,7 +45,7 @@ pub fn write_open_success(handle: &RepoHandle, json: bool, verbose: bool) -> io:
     writeln!(stdout, "  Workspace local: Inicializado")?;
     writeln!(
         stdout,
-        "  Índice causal: Sin indexar (habilitado en Etapa 1)"
+        "  Índice causal: Listo para indexar (ejecuta 'gittracer index')"
     )?;
 
     if verbose {
@@ -87,7 +91,8 @@ pub fn write_status_success(status: &RepoStatus, json: bool, verbose: bool) -> i
     )?;
     writeln!(
         stdout,
-        "  Índice causal: Sin indexar (habilitado en Etapa 1)"
+        "  Índice causal: {}",
+        index_state_label(status.index_state, color)
     )?;
 
     if status.worktree.is_clean {
@@ -208,6 +213,132 @@ fn style(text: &str, ansi_code: &str, use_color: bool) -> String {
         format!("\x1b[{ansi_code}m{text}\x1b[0m")
     } else {
         text.to_owned()
+    }
+}
+
+#[derive(Serialize)]
+struct IndexCommandJsonOutput<'a> {
+    api_version: &'a str,
+    repo_id: &'a str,
+    job: &'a IndexJobInfo,
+    index_status: &'a IndexStatus,
+}
+
+/// Renders the completed result of `gittracer index` to `stdout`.
+pub fn write_index_success(
+    job: &IndexJobInfo,
+    status: &IndexStatus,
+    json: bool,
+    verbose: bool,
+) -> io::Result<()> {
+    let mut stdout = io::stdout().lock();
+    if json {
+        let payload = IndexCommandJsonOutput {
+            api_version: &status.api_version,
+            repo_id: &status.repo_id,
+            job,
+            index_status: status,
+        };
+        let serialized = serde_json::to_string_pretty(&payload).map_err(io::Error::other)?;
+        writeln!(stdout, "{serialized}")?;
+        return stdout.flush();
+    }
+
+    let color = should_use_color(stdout.is_terminal());
+    let title = style("Indexación completada", "1;32", color);
+    writeln!(stdout, "{title}: {}", status.repo_id)?;
+    writeln!(
+        stdout,
+        "  Modo: {}",
+        match job.mode {
+            IndexMode::Full => "Completo",
+            IndexMode::Incremental => "Incremental",
+        }
+    )?;
+    writeln!(stdout, "  Trabajo: {}", job.job_id)?;
+    writeln!(stdout, "  Commits procesados: {}", job.processed_commits)?;
+    writeln!(
+        stdout,
+        "  Total en índice: {} commits, {} archivos",
+        status.indexed_commits_count, status.indexed_files_count
+    )?;
+    writeln!(
+        stdout,
+        "  Último commit indexado: {}",
+        status
+            .last_indexed_commit
+            .as_deref()
+            .unwrap_or("(repositorio vacío sin commits)")
+    )?;
+
+    if verbose {
+        writeln!(stdout, "  Diagnóstico técnico:")?;
+        writeln!(stdout, "    Base SQLite: {}", status.db_path)?;
+        writeln!(
+            stdout,
+            "    Versión de esquema: v{}",
+            status.schema_version.unwrap_or(0)
+        )?;
+        writeln!(stdout, "    Inicio (UTC): {}", job.started_at_utc)?;
+        if let Some(ref finished) = job.finished_at_utc {
+            writeln!(stdout, "    Fin (UTC): {finished}")?;
+        }
+    }
+
+    stdout.flush()
+}
+
+/// Renders the non-blocking handle returned by `gittracer index --no-wait` to `stdout`.
+pub fn write_index_async_started(
+    handle: &IndexJobHandle,
+    json: bool,
+    verbose: bool,
+) -> io::Result<()> {
+    let mut stdout = io::stdout().lock();
+    if json {
+        let serialized = serde_json::to_string_pretty(handle).map_err(io::Error::other)?;
+        writeln!(stdout, "{serialized}")?;
+        return stdout.flush();
+    }
+
+    let color = should_use_color(stdout.is_terminal());
+    let title = style("Indexación iniciada en segundo plano", "1;36", color);
+    writeln!(stdout, "{title}: {}", handle.repo_id)?;
+    writeln!(stdout, "  Trabajo: {}", handle.job.job_id)?;
+    writeln!(
+        stdout,
+        "  Modo: {}",
+        match handle.job.mode {
+            IndexMode::Full => "Completo",
+            IndexMode::Incremental => "Incremental",
+        }
+    )?;
+    writeln!(stdout, "  Estado: En ejecución (running)")?;
+
+    if verbose {
+        writeln!(stdout, "  Diagnóstico técnico:")?;
+        writeln!(stdout, "    CORE_API_VERSION: {}", handle.api_version)?;
+        writeln!(stdout, "    Inicio (UTC): {}", handle.job.started_at_utc)?;
+    }
+
+    stdout.flush()
+}
+
+fn index_state_label(state: IndexState, color: bool) -> String {
+    match state {
+        IndexState::NotIndexed => "Sin indexar (ejecuta 'gittracer index' para indexar)".to_owned(),
+        IndexState::Indexed => style("Indexado al día", "32", color),
+        IndexState::Behind => style(
+            "Pendiente de actualización (ejecuta 'gittracer index')",
+            "33",
+            color,
+        ),
+        IndexState::Stale => style(
+            "Inconsistente / stale (ejecuta 'gittracer index --full')",
+            "31",
+            color,
+        ),
+        IndexState::Indexing => style("Indexación en curso", "36", color),
     }
 }
 

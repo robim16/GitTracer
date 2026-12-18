@@ -17,6 +17,7 @@ workspace = true
 [dependencies]
 clap.workspace = true
 gittracer-core = { path = "../gittracer-core" }
+serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]

@@ -30,7 +30,7 @@ pub struct Cli {
     pub command: Option<Commands>,
 }
 
-/// Subcommands supported in Stage 0.
+/// Subcommands supported in Stage 0 and Stage 1 (Part 1).
 #[derive(Debug, Subcommand)]
 pub enum Commands {
     /// Abre y registra un repositorio Git local preparando su espacio aislado
@@ -39,6 +39,23 @@ pub enum Commands {
         #[arg(value_name = "PATH")]
         path: Option<PathBuf>,
     },
-    /// Consulta el estado resumido del repositorio, su espacio local y el working tree
+    /// Consulta el estado resumido del repositorio, su índice y el working tree
     Status,
+    /// Indexa el historial de commits y archivos del repositorio en SQLite local
+    Index {
+        /// Fuerza reindexación completa desde cero (requerido si el índice está stale)
+        #[arg(long = "full")]
+        full: bool,
+        /// Inicia la indexación en segundo plano y retorna el identificador del trabajo sin esperar
+        #[arg(long = "no-wait")]
+        no_wait: bool,
+    },
+    /// Internal detached worker used by `gittracer index --no-wait`
+    #[command(name = "__index-worker", hide = true)]
+    InternalIndexWorker {
+        #[arg(long = "full")]
+        full: bool,
+        #[arg(long = "handshake", value_name = "FILE")]
+        handshake: PathBuf,
+    },
 }
