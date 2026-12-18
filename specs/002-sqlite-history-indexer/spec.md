@@ -5,7 +5,7 @@
 **Etapa del plan**: Etapa 1 — Indexación básica (Semanas 2–4)  
 **Precondición**: `SPEC-001` Done (fusionado en `develop`)  
 **Created**: 2026-12-17  
-**Status**: Draft  
+**Status**: Completed  
 **Input**: User description: "SPEC-002 — 002-sqlite-history-indexer: persistencia local-first en SQLite por repositorio (nunca dentro de `.git`), esquema inicial (`repositories`, `commits`, `files`, `commit_files`, `index_jobs`), migraciones versionadas forward-only con prueba de actualización desde versión previa, recorrido de historial mediante `git2` (prohibido shell-out a `git` en el hot path), indexación completa e incremental desde `last_indexed_commit` con upserts idempotentes por `(commit_hash, path)`, seguimiento de progreso no bloqueante mediante `index_jobs` e `index_status`, detección de estado `stale` ante cambios externos no rastreados (fetch/reset/gc), limpieza del índice local al remover un repositorio de gitTracer, comando CLI `gittracer index [--full]` y fixture determinista `merge-commit`."
 
 ---

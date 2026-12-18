@@ -20,10 +20,11 @@ gitTracer **no** es un cliente Git genérico con chat ni un automatizador simple
 
 | Capa | Tecnología / Versión | Estado |
 |---|---|---|
-| Core / Motor Git | **Rust (`edition 2021`, MSRV `1.82`) + `git2 0.21` (`vendored-libgit2`)** | **Etapa 0 implementada** (`open_repo`, `repo_status`, `CORE_API_VERSION = "0.1.0"`, sin shell-out ni red) |
-| CLI | **Rust + `clap 4.5` + `serde_json 1.0`** | **Etapa 0 implementada** (`gittracer open`, `gittracer status`, `--repo`, `--json`, `--verbose`, `NO_COLOR`, exit codes `0/1/2/10`) |
-| Contratos / Hashing | `serde 1.0`, `thiserror 2.0`, `sha2 0.10`, `dirs 6.0` | **Etapa 0 implementada** (aislamiento local `<app_data_dir>/repos/<repo_id>/repo-meta.json`) |
-| Persistencia SQLite y RAG | SQLite + `VectorStore` (`sqlite-vec` o `LanceDB` vía ADR-01) | Planificado en Etapas 1–2 (`SPEC-002`–`SPEC-005`) |
+| Core / Motor Git | **Rust (`edition 2021`, MSRV `1.82`) + `git2 0.21` (`vendored-libgit2`)** | **Etapas 0–1 implementadas** (`open_repo`, `repo_status`, `reindex`, `index_status`, `remove_repo_index`, `CORE_API_VERSION = "0.2.0"`, sin shell-out ni red) |
+| CLI | **Rust + `clap 4.5` + `serde_json 1.0`** | **Etapas 0–1 implementadas** (`gittracer open`, `gittracer status`, `gittracer index [--full] [--no-wait]`, `--repo`, `--json`, `--verbose`, `NO_COLOR`, exit codes `0/1/2/10`) |
+| Persistencia SQLite | **SQLite (`rusqlite 0.32` `bundled`)** | **Etapa 1 Parte 1 implementada** (DB aislada `<app_data_dir>/repos/<repo_id>/index.db`, migraciones *forward-only* `v1 -> v2`, upserts idempotentes, jobs en background) |
+| Contratos / Hashing | `serde 1.0`, `thiserror 2.0`, `sha2 0.10`, `dirs 6.0` | **Etapas 0–1 implementadas** (aislamiento local `<app_data_dir>/repos/<repo_id>/`) |
+| Vectores y RAG | `VectorStore` (`sqlite-vec` o `LanceDB` vía ADR-01) | Planificado en Etapa 2 (`SPEC-004`–`SPEC-005`) |
 | Desktop Shell & UI | **Tauri 2 + Svelte 5 + Tailwind CSS** | Planificado en Etapa 5 (`SPEC-008`–`SPEC-009`) |
 | Agent & MCP | **TypeScript (`strict`) + servidor MCP local** | Planificado en Etapas 6–7 (`SPEC-010`–`SPEC-012`) |
 
@@ -31,7 +32,7 @@ gitTracer **no** es un cliente Git genérico con chat ni un automatizador simple
 
 ## Estado actual y estructura del repositorio
 
-**Estado actual**: **Etapa 0 — Cimientos (`SPEC-001`) implementada**.
+**Estado actual**: **Etapa 1 (Parte 1) — Indexador SQLite (`SPEC-002`) implementada** (`SPEC-001` y `SPEC-002` completos).
 
 ```text
 GitTracer/
@@ -87,7 +88,7 @@ cargo build --release --workspace
 
 ---
 
-## Pruebas de interfaces (CLI y Core API — Etapa 0)
+## Pruebas de interfaces (CLI y Core API — Etapas 0–1)
 
 ### Comandos CLI disponibles
 
@@ -96,16 +97,19 @@ cargo build --release --workspace
 $env:GITTRACER_DATA_DIR = "$env:TEMP\gittracer-smoke"
 
 # 1. Consultar estado en modo solo lectura (sin crear carpetas locales si no fue abierto aún)
-.\target\release\gittracer.exe status --repo fixtures/repos/simple-linear --json
+.\target\release\gittracer.exe status --repo fixtures/repos/merge-commit --json
 
 # 2. Abrir y registrar un repositorio local (inicializa repo-meta.json fuera de .git)
-.\target\release\gittracer.exe open fixtures/repos/simple-linear
+.\target\release\gittracer.exe open fixtures/repos/merge-commit
 
-# 3. Consultar estado humano en español con diagnóstico extendido y sin color ANSI
+# 3. Indexar historial completo en SQLite local (soporta --full y --no-wait)
+.\target\release\gittracer.exe index --repo fixtures/repos/merge-commit --json
+
+# 4. Consultar estado humano en español con diagnóstico extendido y sin color ANSI
 $env:NO_COLOR = "1"
-.\target\release\gittracer.exe status --repo fixtures/repos/simple-linear --verbose
+.\target\release\gittracer.exe status --repo fixtures/repos/merge-commit --verbose
 
-# 4. Consultar ayuda o versión (incluye CORE_API_VERSION)
+# 5. Consultar ayuda o versión (incluye CORE_API_VERSION)
 .\target\release\gittracer.exe --help
 .\target\release\gittracer.exe --version
 ```
@@ -115,17 +119,21 @@ $env:NO_COLOR = "1"
 | Código | Significado | Canal de salida |
 |---|---|---|
 | `0` | Ejecución exitosa, `--help` o `--version` | Datos en `stdout`, `stderr` vacío |
-| `1` | Error de uso CLI o `InvalidPath` (ruta vacía, inexistente o archivo regular) | `stdout` vacío, error en `stderr` |
-| `2` | `RepoNotFound` o `BareRepositoryUnsupported` | `stdout` vacío, error en `stderr` |
+| `1` | Error de uso CLI, `InvalidPath`, `StaleIndexRequiresFull` o `IndexJobInProgress` | `stdout` vacío, error en `stderr` |
+| `2` | `RepoNotFound`, `BareRepositoryUnsupported`, `NotIndexed` o `IndexJobNotFound` | `stdout` vacío, error en `stderr` |
 | `3` | *(Reservado para `preview`/`apply` en `SPEC-006`)* | — |
-| `10` | `PermissionDenied`, `IoError` o `GitError` | `stdout` vacío, error en `stderr` |
+| `10` | `IndexCorrupted`, `UnsupportedSchemaVersion`, `PermissionDenied`, `IoError` o `GitError` | `stdout` vacío, error en `stderr` |
 
 ### Contratos públicos de `gittracer-core`
 
-- `CORE_API_VERSION = "0.1.0"` (SemVer) y `FeatureFlags` post-MVP (`multimedia`, `ci_diagnostics`, `operator_mode` en `false` por defecto).
+- `CORE_API_VERSION = "0.2.0"` (SemVer) y `FeatureFlags` post-MVP (`multimedia`, `ci_diagnostics`, `operator_mode` en `false` por defecto).
 - `open_repo(path: &Path) -> Result<RepoHandle, CoreError>`
 - `repo_status(path: &Path) -> Result<RepoStatus, CoreError>`
-- Garantías: cero `panic` en fronteras públicas, rutas internas normalizadas con `/` relativas al repo, marcas temporales en UTC ISO-8601 (`...Z`) y errores serializables mediante `ErrorEnvelope`.
+- `reindex(path: &Path, mode: IndexMode) -> Result<IndexJobHandle, CoreError>` (ejecución no bloqueante en segundo plano)
+- `index_status(path: &Path) -> Result<IndexStatus, CoreError>` (solo lectura, detecta `indexed` / `behind` / `stale`)
+- `get_index_job(path: &Path, job_id: &str) -> Result<IndexJobInfo, CoreError>` y `wait_for_index_job(...)`
+- `remove_repo_index(path: &Path) -> Result<RemoveRepoIndexResult, CoreError>` (limpieza aislada en `<app_data_dir>/repos/<repo_id>/`)
+- Garantías: cero `panic` en fronteras públicas, cero shell-out a `git`, cero `VACUUM`/`ANALYZE` en apertura, migraciones *forward-only* (`v1 -> v2`), rutas internas normalizadas con `/` relativas al repo y fechas UTC ISO-8601 (`...Z`).
 
 ---
 
@@ -143,7 +151,17 @@ En `SPEC-001` no existen usuarios ni credenciales preconfiguradas (producto loca
 python fixtures/repos/generate_simple_linear.py --verify
 ```
 
-Fixtures planificados para etapas siguientes: `merge-commit` (`SPEC-002`), `with-renames` (`SPEC-003`), `dirty-worktree` (`SPEC-006`) y `multi-module` (`SPEC-007`).
+- **`merge-commit` (`SPEC-002`)**:
+  - Generador: [generate_merge_commit.py](fixtures/repos/generate_merge_commit.py)
+  - Manifiesto SHA-1 / UTC esperado: [merge-commit.manifest.json](fixtures/repos/merge-commit.manifest.json)
+  - Autoría fija del fixture: `GitTracer Fixture <fixture@gittracer.dev>`, rama `main` + `feature/payments` fusionada con `--no-ff`, 6 commits (`2026-02-01T10:00:00Z` → `2026-02-06T10:00:00Z`, `HEAD = 09626bf242b45b886374d7a8973c544d33fa3c8a`), archivos `README.md`, `src/core.txt`, `src/payments.txt`.
+  - Regenerar y verificar determinismo:
+
+```powershell
+python fixtures/repos/generate_merge_commit.py --verify
+```
+
+Fixtures planificados para etapas siguientes: `with-renames` (`SPEC-003`), `dirty-worktree` (`SPEC-006`) y `multi-module` (`SPEC-007`).
 
 ---
 

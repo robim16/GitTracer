@@ -30,9 +30,9 @@ description: "Task list for SPEC-002 — Indexador de Historial en SQLite (Etapa
 
 **Purpose**: Configurar dependencia SQLite embebida en el workspace Cargo y preparar el generador determinista del fixture `merge-commit`.
 
-- [ ] T001 Add `rusqlite = { version = "0.32", features = ["bundled"] }` to `[workspace.dependencies]` in `Cargo.toml` and enable it in `crates/gittracer-core/Cargo.toml` per `research.md`
-- [ ] T002 [P] Create deterministic fixture generator `fixtures/repos/generate_merge_commit.py`, expected SHA-1/UTC manifest `fixtures/repos/merge-commit.manifest.json`, and update `fixtures/repos/README.md` per `contracts/fixture-merge-commit.md`
-- [ ] T003 Verify offline Cargo lock/build resolution (`cargo check --workspace`) and `python fixtures/repos/generate_merge_commit.py --verify` after updating `Cargo.lock`
+- [X] T001 Add `rusqlite = { version = "0.32", features = ["bundled"] }` to `[workspace.dependencies]` in `Cargo.toml` and enable it in `crates/gittracer-core/Cargo.toml` per `research.md`
+- [X] T002 [P] Create deterministic fixture generator `fixtures/repos/generate_merge_commit.py`, expected SHA-1/UTC manifest `fixtures/repos/merge-commit.manifest.json`, and update `fixtures/repos/README.md` per `contracts/fixture-merge-commit.md`
+- [X] T003 Verify offline Cargo lock/build resolution (`cargo check --workspace`) and `python fixtures/repos/generate_merge_commit.py --verify` after updating `Cargo.lock`
 
 ---
 
@@ -42,16 +42,16 @@ description: "Task list for SPEC-002 — Indexador de Historial en SQLite (Etapa
 
 **⚠️ CRITICAL**: Ninguna historia de usuario (`US1`–`US4`) debe comenzar antes de completar esta fase.
 
-- [ ] T004 Update `CORE_API_VERSION` to `"0.2.0"` in `crates/gittracer-core/src/version.rs` per `contracts/core-api.md`
-- [ ] T005 [P] Extend `CoreError` (`NotIndexed`, `StaleIndexRequiresFull`, `IndexJobInProgress`, `IndexJobNotFound`, `IndexCorrupted`, `UnsupportedSchemaVersion`) and `ErrorEnvelope` mappings with Spanish user messages in `crates/gittracer-core/src/error.rs` per `contracts/core-api.md`
-- [ ] T006 [P] Extend domain models (`IndexState.NotIndexed`, `IndexState.Indexed`, `IndexState.Behind`, `IndexState.Stale`, `IndexState.Indexing`; `IndexMode.Full`, `IndexMode.Incremental`; `IndexJobStatus.Running`, `IndexJobStatus.Completed`, `IndexJobStatus.Failed`, `IndexJobStatus.Cancelled`; `StaleReason.LastCommitMissing`, `StaleReason.HistoryDivergedOrRewritten`, `StaleReason.UnbornHeadMismatch`; `IndexJobInfo.job_id`, `IndexJobInfo.repo_id`, `IndexJobInfo.mode`, `IndexJobInfo.status`, `IndexJobInfo.processed_commits`, `IndexJobInfo.total_commits`, `IndexJobInfo.progress`, `IndexJobInfo.error`, `IndexJobInfo.started_at_utc`, `IndexJobInfo.finished_at_utc`; `IndexJobHandle.api_version`, `IndexJobHandle.repo_id`, `IndexJobHandle.job`; `IndexStatus.api_version`, `IndexStatus.repo_id`, `IndexStatus.canonical_root`, `IndexStatus.data_dir`, `IndexStatus.db_path`, `IndexStatus.db_exists`, `IndexStatus.schema_version`, `IndexStatus.index_state`, `IndexStatus.last_indexed_commit`, `IndexStatus.head_commit`, `IndexStatus.indexed_commits_count`, `IndexStatus.indexed_files_count`, `IndexStatus.is_stale`, `IndexStatus.stale_reason`, `IndexStatus.active_job`, `IndexStatus.last_job`, `IndexStatus.checked_at_utc`; `RemoveRepoIndexResult.api_version`, `RemoveRepoIndexResult.repo_id`, `RemoveRepoIndexResult.data_dir`, `RemoveRepoIndexResult.removed`, `RemoveRepoIndexResult.removed_at_utc` per `data-model.md`) in `crates/gittracer-core/src/model.rs`
-- [ ] T007 [P] Add `resolve_index_db_path(repo_id)`, deterministic `file_id` helper (`f-<sha256_16>`), and safe isolated `remove_repo_data_dir(repo_id)` in `crates/gittracer-core/src/data_dir.rs` and `crates/gittracer-core/src/normalize.rs`
-- [ ] T008 Implement forward-only SQLite migration engine (`CURRENT_SCHEMA_VERSION = 2`, `schema_migrations.version`, `schema_migrations.name`, `schema_migrations.applied_at`; migration `v1` creating `repositories.id`, `repositories.root_path`, `repositories.created_at`, `repositories.last_indexed_commit`, `repositories.index_version`, `commits.repo_id`, `commits.hash`, `commits.author_name`, `commits.author_email`, `commits.authored_at`, `commits.message_subject`, `commits.message_body`, `commits.parent_hashes_json`, `commits.is_merge`, `files.file_id`, `files.repo_id`, `files.current_path`, `files.first_seen_commit`, `files.last_seen_commit`, `commit_files.commit_hash`, `commit_files.file_id`, `commit_files.path_at_commit`, `commit_files.change_type`, `commit_files.diff_summary`; migration `v2` creating `index_jobs.job_id`, `index_jobs.repo_id`, `index_jobs.mode`, `index_jobs.status`, `index_jobs.processed_commits`, `index_jobs.total_commits`, `index_jobs.progress`, `index_jobs.error`, `index_jobs.started_at`, `index_jobs.finished_at` and indexes per `data-model.md`) in `crates/gittracer-core/src/db/migrations.rs`
-- [ ] T009 Implement SQLite connection management (`open_read_only_if_exists`, `open_read_write_and_migrate` without `VACUUM` or `ANALYZE`, `PRAGMA quick_check(1)` + schema version validation mapping `IndexCorrupted` / `UnsupportedSchemaVersion`) and idempotent upsert/job queries in `crates/gittracer-core/src/db/mod.rs`
-- [ ] T010 [P] Implement `git2` DAG walker (`Revwalk` `TOPOLOGICAL | TIME | REVERSE`), `unborn HEAD` detection, ancestry classification (`Indexed` / `Behind` / `Stale` via `find_commit` + `graph_descendant_of`), and root/single-parent/multi-parent (`parents[0]`) `diff_tree_to_tree` extraction without rename similarity or `git` shell-out in `crates/gittracer-core/src/indexer/walker.rs`
-- [ ] T011 Expose public Core operations (`reindex`, `index_status`, `get_index_job`, `wait_for_index_job`, `remove_repo_index`) and `db`/`indexer` modules in `crates/gittracer-core/src/lib.rs` and `crates/gittracer-core/src/indexer/mod.rs`
-- [ ] T012 [P] Update CLI exit code mappings (`StaleIndexRequiresFull`/`IndexJobInProgress` -> `1`, `NotIndexed`/`IndexJobNotFound` -> `2`, `IndexCorrupted`/`UnsupportedSchemaVersion` -> `10`) and add `Commands::Index { full, no_wait }` plus hidden internal worker subcommand in `crates/gittracer-cli/src/exit_codes.rs` and `crates/gittracer-cli/src/cli.rs`
-- [ ] T013 [P] Add deterministic `merge-commit` builder and `v1`/corrupted/future-schema SQLite test helpers in `crates/gittracer-core/tests/support/mod.rs`
+- [X] T004 Update `CORE_API_VERSION` to `"0.2.0"` in `crates/gittracer-core/src/version.rs` per `contracts/core-api.md`
+- [X] T005 [P] Extend `CoreError` (`NotIndexed`, `StaleIndexRequiresFull`, `IndexJobInProgress`, `IndexJobNotFound`, `IndexCorrupted`, `UnsupportedSchemaVersion`) and `ErrorEnvelope` mappings with Spanish user messages in `crates/gittracer-core/src/error.rs` per `contracts/core-api.md`
+- [X] T006 [P] Extend domain models (`IndexState.NotIndexed`, `IndexState.Indexed`, `IndexState.Behind`, `IndexState.Stale`, `IndexState.Indexing`; `IndexMode.Full`, `IndexMode.Incremental`; `IndexJobStatus.Running`, `IndexJobStatus.Completed`, `IndexJobStatus.Failed`, `IndexJobStatus.Cancelled`; `StaleReason.LastCommitMissing`, `StaleReason.HistoryDivergedOrRewritten`, `StaleReason.UnbornHeadMismatch`; `IndexJobInfo.job_id`, `IndexJobInfo.repo_id`, `IndexJobInfo.mode`, `IndexJobInfo.status`, `IndexJobInfo.processed_commits`, `IndexJobInfo.total_commits`, `IndexJobInfo.progress`, `IndexJobInfo.error`, `IndexJobInfo.started_at_utc`, `IndexJobInfo.finished_at_utc`; `IndexJobHandle.api_version`, `IndexJobHandle.repo_id`, `IndexJobHandle.job`; `IndexStatus.api_version`, `IndexStatus.repo_id`, `IndexStatus.canonical_root`, `IndexStatus.data_dir`, `IndexStatus.db_path`, `IndexStatus.db_exists`, `IndexStatus.schema_version`, `IndexStatus.index_state`, `IndexStatus.last_indexed_commit`, `IndexStatus.head_commit`, `IndexStatus.indexed_commits_count`, `IndexStatus.indexed_files_count`, `IndexStatus.is_stale`, `IndexStatus.stale_reason`, `IndexStatus.active_job`, `IndexStatus.last_job`, `IndexStatus.checked_at_utc`; `RemoveRepoIndexResult.api_version`, `RemoveRepoIndexResult.repo_id`, `RemoveRepoIndexResult.data_dir`, `RemoveRepoIndexResult.removed`, `RemoveRepoIndexResult.removed_at_utc` per `data-model.md`) in `crates/gittracer-core/src/model.rs`
+- [X] T007 [P] Add `resolve_index_db_path(repo_id)`, deterministic `file_id` helper (`f-<sha256_16>`), and safe isolated `remove_repo_data_dir(repo_id)` in `crates/gittracer-core/src/data_dir.rs` and `crates/gittracer-core/src/normalize.rs`
+- [X] T008 Implement forward-only SQLite migration engine (`CURRENT_SCHEMA_VERSION = 2`, `schema_migrations.version`, `schema_migrations.name`, `schema_migrations.applied_at`; migration `v1` creating `repositories.id`, `repositories.root_path`, `repositories.created_at`, `repositories.last_indexed_commit`, `repositories.index_version`, `commits.repo_id`, `commits.hash`, `commits.author_name`, `commits.author_email`, `commits.authored_at`, `commits.message_subject`, `commits.message_body`, `commits.parent_hashes_json`, `commits.is_merge`, `files.file_id`, `files.repo_id`, `files.current_path`, `files.first_seen_commit`, `files.last_seen_commit`, `commit_files.commit_hash`, `commit_files.file_id`, `commit_files.path_at_commit`, `commit_files.change_type`, `commit_files.diff_summary`; migration `v2` creating `index_jobs.job_id`, `index_jobs.repo_id`, `index_jobs.mode`, `index_jobs.status`, `index_jobs.processed_commits`, `index_jobs.total_commits`, `index_jobs.progress`, `index_jobs.error`, `index_jobs.started_at`, `index_jobs.finished_at` and indexes per `data-model.md`) in `crates/gittracer-core/src/db/migrations.rs`
+- [X] T009 Implement SQLite connection management (`open_read_only_if_exists`, `open_read_write_and_migrate` without `VACUUM` or `ANALYZE`, `PRAGMA quick_check(1)` + schema version validation mapping `IndexCorrupted` / `UnsupportedSchemaVersion`) and idempotent upsert/job queries in `crates/gittracer-core/src/db/mod.rs`
+- [X] T010 [P] Implement `git2` DAG walker (`Revwalk` `TOPOLOGICAL | TIME | REVERSE`), `unborn HEAD` detection, ancestry classification (`Indexed` / `Behind` / `Stale` via `find_commit` + `graph_descendant_of`), and root/single-parent/multi-parent (`parents[0]`) `diff_tree_to_tree` extraction without rename similarity or `git` shell-out in `crates/gittracer-core/src/indexer/walker.rs`
+- [X] T011 Expose public Core operations (`reindex`, `index_status`, `get_index_job`, `wait_for_index_job`, `remove_repo_index`) and `db`/`indexer` modules in `crates/gittracer-core/src/lib.rs` and `crates/gittracer-core/src/indexer/mod.rs`
+- [X] T012 [P] Update CLI exit code mappings (`StaleIndexRequiresFull`/`IndexJobInProgress` -> `1`, `NotIndexed`/`IndexJobNotFound` -> `2`, `IndexCorrupted`/`UnsupportedSchemaVersion` -> `10`) and add `Commands::Index { full, no_wait }` plus hidden internal worker subcommand in `crates/gittracer-cli/src/exit_codes.rs` and `crates/gittracer-cli/src/cli.rs`
+- [X] T013 [P] Add deterministic `merge-commit` builder and `v1`/corrupted/future-schema SQLite test helpers in `crates/gittracer-core/tests/support/mod.rs`
 
 **Checkpoint**: Base de contratos Core/CLI, motor SQLite con migraciones `v1 -> v2`, walk `git2` y soporte de tests listos; las historias de usuario pueden comenzar.
 
@@ -67,15 +67,15 @@ description: "Task list for SPEC-002 — Indexador de Historial en SQLite (Etapa
 
 > **NOTE: Escribir primero estos tests y verificar que FALLAN antes de la implementación**
 
-- [ ] T014 [P] [US1] Write Core contract tests for `CORE_API_VERSION = "0.2.0"`, `IndexMode`, `IndexState`, and `ErrorEnvelope` serialization of new error variants in `crates/gittracer-core/tests/contract_core_api.rs`
-- [ ] T015 [P] [US1] Write Core integration tests for full indexing on `simple-linear` and multi-parent `merge-commit`, incremental indexing after adding a new commit, repeated-run upsert idempotency (`0` duplicate rows), `unborn HEAD` (`0` commits -> subsequent initial commit), and zero `.git` writes in `crates/gittracer-core/tests/integration_indexer.rs`
-- [ ] T016 [P] [US1] Write CLI integration tests for `gittracer index` (initial auto-full, incremental update, `--full` rebuild, `--json`, Spanish output, `NO_COLOR`, and exit code `0`) in `crates/gittracer-cli/tests/cli_contract.rs`
+- [X] T014 [P] [US1] Write Core contract tests for `CORE_API_VERSION = "0.2.0"`, `IndexMode`, `IndexState`, and `ErrorEnvelope` serialization of new error variants in `crates/gittracer-core/tests/contract_core_api.rs`
+- [X] T015 [P] [US1] Write Core integration tests for full indexing on `simple-linear` and multi-parent `merge-commit`, incremental indexing after adding a new commit, repeated-run upsert idempotency (`0` duplicate rows), `unborn HEAD` (`0` commits -> subsequent initial commit), and zero `.git` writes in `crates/gittracer-core/tests/integration_indexer.rs`
+- [X] T016 [P] [US1] Write CLI integration tests for `gittracer index` (initial auto-full, incremental update, `--full` rebuild, `--json`, Spanish output, `NO_COLOR`, and exit code `0`) in `crates/gittracer-cli/tests/cli_contract.rs`
 
 ### Implementation for User Story 1
 
-- [ ] T017 [US1] Implement transactional full and incremental commit/file/commit_file persistence (`repositories.last_indexed_commit`, `commits.*`, `files.*`, `commit_files.*` upserts preserving `repositories.created_at` and updating `repositories.last_indexed_commit` only on completion per `data-model.md`) in `crates/gittracer-core/src/db/mod.rs`
-- [ ] T018 [US1] Implement `reindex(path, mode)` orchestration for `IndexMode::Full` (including `unborn HEAD` and multi-parent merges) and `IndexMode::Incremental` (rejecting `NotIndexed` when `index.db` is missing) in `crates/gittracer-core/src/indexer/mod.rs`
-- [ ] T019 [US1] Implement `gittracer index [--full]` synchronous dispatch (resolving `not_indexed` -> `Full`, `indexed`/`behind` -> `Incremental`, waiting via `wait_for_index_job`) and Spanish human + `--json` output rendering in `crates/gittracer-cli/src/main.rs` and `crates/gittracer-cli/src/output.rs`
+- [X] T017 [US1] Implement transactional full and incremental commit/file/commit_file persistence (`repositories.last_indexed_commit`, `commits.*`, `files.*`, `commit_files.*` upserts preserving `repositories.created_at` and updating `repositories.last_indexed_commit` only on completion per `data-model.md`) in `crates/gittracer-core/src/db/mod.rs`
+- [X] T018 [US1] Implement `reindex(path, mode)` orchestration for `IndexMode::Full` (including `unborn HEAD` and multi-parent merges) and `IndexMode::Incremental` (rejecting `NotIndexed` when `index.db` is missing) in `crates/gittracer-core/src/indexer/mod.rs`
+- [X] T019 [US1] Implement `gittracer index [--full]` synchronous dispatch (resolving `not_indexed` -> `Full`, `indexed`/`behind` -> `Incremental`, waiting via `wait_for_index_job`) and Spanish human + `--json` output rendering in `crates/gittracer-cli/src/main.rs` and `crates/gittracer-cli/src/output.rs`
 
 **Checkpoint**: User Story 1 es completamente funcional y testeable de forma independiente como MVP de indexación SQLite full e incremental.
 
@@ -91,15 +91,15 @@ description: "Task list for SPEC-002 — Indexador de Historial en SQLite (Etapa
 
 > **NOTE: Escribir primero estos tests y verificar que FALLAN antes de la implementación**
 
-- [ ] T020 [P] [US2] Write Core integration tests for non-blocking `reindex` (`< 50 ms` return of `JobId`), `index_jobs` progress observation via `get_index_job` / `index_status`, concurrent `IndexJobInProgress` rejection, read-only `index_status` without creating files, and `stale` detection (`amend`, `reset --hard`, missing pruned commit, unborn mismatch) requiring `--full` in `crates/gittracer-core/tests/integration_indexer.rs`
-- [ ] T021 [P] [US2] Write CLI integration tests for updated `gittracer status` (`indexed`, `behind`, `stale`, `--verbose`, `--json`), `gittracer index --no-wait`, and `StaleIndexRequiresFull` exit code `1` on `stderr` in `crates/gittracer-cli/tests/cli_contract.rs`
+- [X] T020 [P] [US2] Write Core integration tests for non-blocking `reindex` (`< 50 ms` return of `JobId`), `index_jobs` progress observation via `get_index_job` / `index_status`, concurrent `IndexJobInProgress` rejection, read-only `index_status` without creating files, and `stale` detection (`amend`, `reset --hard`, missing pruned commit, unborn mismatch) requiring `--full` in `crates/gittracer-core/tests/integration_indexer.rs`
+- [X] T021 [P] [US2] Write CLI integration tests for updated `gittracer status` (`indexed`, `behind`, `stale`, `--verbose`, `--json`), `gittracer index --no-wait`, and `StaleIndexRequiresFull` exit code `1` on `stderr` in `crates/gittracer-cli/tests/cli_contract.rs`
 
 ### Implementation for User Story 2
 
-- [ ] T022 [US2] Implement in-process `JobCoordinator` (`OnceLock<Mutex<HashMap<String, ...>>>`), orphaned `running` job recovery on writer startup, background `std::thread` execution updating `index_jobs.processed_commits`, `index_jobs.total_commits`, `index_jobs.progress`, `index_jobs.status`, and `index_jobs.finished_at` per `data-model.md`, `get_index_job`, and `wait_for_index_job` in `crates/gittracer-core/src/indexer/mod.rs`
-- [ ] T023 [US2] Implement strictly read-only `index_status(path)` (validating `StaleReason` via `git2` without creating files or running `VACUUM`/`ANALYZE`) in `crates/gittracer-core/src/indexer/mod.rs` and wire real `IndexState` into `repo_status(path)` in `crates/gittracer-core/src/repo.rs`
-- [ ] T024 [US2] Enforce `StaleIndexRequiresFull` when `IndexMode::Incremental` is requested on a `Stale` index in `crates/gittracer-core/src/indexer/mod.rs` and CLI auto-mode resolution in `crates/gittracer-cli/src/main.rs`
-- [ ] T025 [US2] Implement CLI `--no-wait` detached child worker spawn (`std::env::current_exe()` invoking hidden worker subcommand, zero `git` shell-out) and update `gittracer status` Spanish + `--json` output with real `index_state` and `stale` diagnostics in `crates/gittracer-cli/src/main.rs` and `crates/gittracer-cli/src/output.rs`
+- [X] T022 [US2] Implement in-process `JobCoordinator` (`OnceLock<Mutex<HashMap<String, ...>>>`), orphaned `running` job recovery on writer startup, background `std::thread` execution updating `index_jobs.processed_commits`, `index_jobs.total_commits`, `index_jobs.progress`, `index_jobs.status`, and `index_jobs.finished_at` per `data-model.md`, `get_index_job`, and `wait_for_index_job` in `crates/gittracer-core/src/indexer/mod.rs`
+- [X] T023 [US2] Implement strictly read-only `index_status(path)` (validating `StaleReason` via `git2` without creating files or running `VACUUM`/`ANALYZE`) in `crates/gittracer-core/src/indexer/mod.rs` and wire real `IndexState` into `repo_status(path)` in `crates/gittracer-core/src/repo.rs`
+- [X] T024 [US2] Enforce `StaleIndexRequiresFull` when `IndexMode::Incremental` is requested on a `Stale` index in `crates/gittracer-core/src/indexer/mod.rs` and CLI auto-mode resolution in `crates/gittracer-cli/src/main.rs`
+- [X] T025 [US2] Implement CLI `--no-wait` detached child worker spawn (`std::env::current_exe()` invoking hidden worker subcommand, zero `git` shell-out) and update `gittracer status` Spanish + `--json` output with real `index_state` and `stale` diagnostics in `crates/gittracer-cli/src/main.rs` and `crates/gittracer-cli/src/output.rs`
 
 **Checkpoint**: User Stories 1 y 2 funcionan en conjunto con indexación no bloqueante en segundo plano, estado honesto en `status` y protección ante historial `stale`.
 
@@ -115,14 +115,14 @@ description: "Task list for SPEC-002 — Indexador de Historial en SQLite (Etapa
 
 > **NOTE: Escribir primero estos tests y verificar que FALLAN antes de la implementación**
 
-- [ ] T026 [P] [US3] Write migration & DB safety integration tests (opening real `v1` DB and upgrading forward-only to `v2` preserving `repositories`/`commits`/`files`/`commit_files`, rejecting corrupted SQLite with `IndexCorrupted` without overwriting, rejecting `user_version = 999` with `UnsupportedSchemaVersion` without modifying file, and verifying zero `VACUUM`/`ANALYZE` execution) in `crates/gittracer-core/tests/integration_migrations.rs`
-- [ ] T027 [P] [US3] Write failure-atomicity and cleanup integration tests (mid-job failure leaving `last_indexed_commit` unchanged and job marked `failed`, `remove_repo_index` removing `<data_dir>` completely and idempotently while leaving `.git` untouched, and rejecting `remove_repo_index` during active job with `IndexJobInProgress`) in `crates/gittracer-core/tests/integration_indexer.rs`
+- [X] T026 [P] [US3] Write migration & DB safety integration tests (opening real `v1` DB and upgrading forward-only to `v2` preserving `repositories`/`commits`/`files`/`commit_files`, rejecting corrupted SQLite with `IndexCorrupted` without overwriting, rejecting `user_version = 999` with `UnsupportedSchemaVersion` without modifying file, and verifying zero `VACUUM`/`ANALYZE` execution) in `crates/gittracer-core/tests/integration_migrations.rs`
+- [X] T027 [P] [US3] Write failure-atomicity and cleanup integration tests (mid-job failure leaving `last_indexed_commit` unchanged and job marked `failed`, `remove_repo_index` removing `<data_dir>` completely and idempotently while leaving `.git` untouched, and rejecting `remove_repo_index` during active job with `IndexJobInProgress`) in `crates/gittracer-core/tests/integration_indexer.rs`
 
 ### Implementation for User Story 3
 
-- [ ] T028 [US3] Harden migration runner (`v1 -> v2` transactional upgrade preserving existing rows), `IndexCorrupted` / `UnsupportedSchemaVersion` guards, and explicit `--full` corruption recovery path in `crates/gittracer-core/src/db/migrations.rs` and `crates/gittracer-core/src/db/mod.rs`
-- [ ] T029 [US3] Harden mid-job error/cancellation rollback semantics so `repositories.last_indexed_commit` never advances on failed/cancelled runs and `index_jobs.error` records Spanish diagnostics in `crates/gittracer-core/src/indexer/mod.rs`
-- [ ] T030 [US3] Implement idempotent `remove_repo_index(path)` (guarding against active `IndexJobInProgress` and removing `<app_data_dir>/repos/<repo_id>/` cleanly) in `crates/gittracer-core/src/indexer/mod.rs` and `crates/gittracer-core/src/data_dir.rs`
+- [X] T028 [US3] Harden migration runner (`v1 -> v2` transactional upgrade preserving existing rows), `IndexCorrupted` / `UnsupportedSchemaVersion` guards, and explicit `--full` corruption recovery path in `crates/gittracer-core/src/db/migrations.rs` and `crates/gittracer-core/src/db/mod.rs`
+- [X] T029 [US3] Harden mid-job error/cancellation rollback semantics so `repositories.last_indexed_commit` never advances on failed/cancelled runs and `index_jobs.error` records Spanish diagnostics in `crates/gittracer-core/src/indexer/mod.rs`
+- [X] T030 [US3] Implement idempotent `remove_repo_index(path)` (guarding against active `IndexJobInProgress` and removing `<app_data_dir>/repos/<repo_id>/` cleanly) in `crates/gittracer-core/src/indexer/mod.rs` and `crates/gittracer-core/src/data_dir.rs`
 
 **Checkpoint**: Integridad transaccional, migraciones *forward-only*, manejo seguro de corrupción/versiones futuras y limpieza al desvincular repositorio verificados.
 
@@ -138,12 +138,12 @@ description: "Task list for SPEC-002 — Indexador de Historial en SQLite (Etapa
 
 > **NOTE: Escribir primero estos tests y verificar que FALLAN antes de la implementación**
 
-- [ ] T031 [P] [US4] Write manifest-verified integration test comparing indexed SQLite rows (`commits`, `parent_hashes_json`, `is_merge`, `files`, `commit_files`) against `fixtures/repos/merge-commit.manifest.json` and `fixtures/repos/simple-linear.manifest.json` in `crates/gittracer-core/tests/integration_indexer.rs`
-- [ ] T032 [P] [US4] Write CLI end-to-end tests against `merge-commit` verifying `gittracer index --json`, `gittracer status --json`, `gittracer index --full`, and `--verbose` human output in `crates/gittracer-cli/tests/cli_contract.rs`
+- [X] T031 [P] [US4] Write manifest-verified integration test comparing indexed SQLite rows (`commits`, `parent_hashes_json`, `is_merge`, `files`, `commit_files`) against `fixtures/repos/merge-commit.manifest.json` and `fixtures/repos/simple-linear.manifest.json` in `crates/gittracer-core/tests/integration_indexer.rs`
+- [X] T032 [P] [US4] Write CLI end-to-end tests against `merge-commit` verifying `gittracer index --json`, `gittracer status --json`, `gittracer index --full`, and `--verbose` human output in `crates/gittracer-cli/tests/cli_contract.rs`
 
 ### Implementation for User Story 4
 
-- [ ] T033 [US4] Add `generate_merge_commit.py --verify` determinism check to `scripts/ci-local.ps1` and `.github/workflows/ci.yml`
+- [X] T033 [US4] Add `generate_merge_commit.py --verify` determinism check to `scripts/ci-local.ps1` and `.github/workflows/ci.yml`
 
 **Checkpoint**: Fixture determinista `merge-commit` integrado en pruebas reales Core/CLI y en la compuerta automatizada de CI.
 
@@ -153,9 +153,9 @@ description: "Task list for SPEC-002 — Indexador de Historial en SQLite (Etapa
 
 **Purpose**: Documentación, higiene final del repositorio, validación completa de `quickstart.md` y cierre de `SPEC-002`.
 
-- [ ] T034 [P] Update `README.md` with `gittracer index [--full] [--no-wait]`, updated `gittracer status` output, `merge-commit` fixture verification command, and SQLite isolation details
-- [ ] T035 Run full local CI gate (`.\scripts\ci-local.ps1`) including `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `cargo build --release --workspace`, and `quickstart.md` smoke test
-- [ ] T036 Update `SPEC-002` status to `Completed` in `specs/002-sqlite-history-indexer/spec.md` once all acceptance criteria and CI gates pass
+- [X] T034 [P] Update `README.md` with `gittracer index [--full] [--no-wait]`, updated `gittracer status` output, `merge-commit` fixture verification command, and SQLite isolation details
+- [X] T035 Run full local CI gate (`.\scripts\ci-local.ps1`) including `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `cargo build --release --workspace`, and `quickstart.md` smoke test
+- [X] T036 Update `SPEC-002` status to `Completed` in `specs/002-sqlite-history-indexer/spec.md` once all acceptance criteria and CI gates pass
 
 ---
 
