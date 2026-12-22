@@ -10,7 +10,7 @@ fn core_api_version_is_valid_semver() {
             "SemVer segment must be numeric: {part}"
         );
     }
-    assert_eq!(CORE_API_VERSION, "0.2.0");
+    assert_eq!(CORE_API_VERSION, "0.3.0");
 }
 
 #[test]

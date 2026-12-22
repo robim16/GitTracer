@@ -85,12 +85,12 @@ fn forward_only_migration_from_v1_preserves_existing_records_and_upgrades_to_v2(
         .expect("open upgraded db")
         .expect("db exists");
     assert_eq!(upgraded_version, CURRENT_SCHEMA_VERSION);
-    assert_eq!(upgraded_version, 2);
+    assert_eq!(upgraded_version, 3);
 
     let migration_rows: i64 = ro_conn
         .query_row("SELECT COUNT(*) FROM schema_migrations;", [], |r| r.get(0))
         .expect("count migrations");
-    assert_eq!(migration_rows, 2);
+    assert_eq!(migration_rows, 3);
 
     let repo_version: u32 = ro_conn
         .query_row(
@@ -99,7 +99,7 @@ fn forward_only_migration_from_v1_preserves_existing_records_and_upgrades_to_v2(
             |r| r.get(0),
         )
         .expect("read repo index_version");
-    assert_eq!(repo_version, 2);
+    assert_eq!(repo_version, 3);
 
     let commit_count: i64 = ro_conn
         .query_row(

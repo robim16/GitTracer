@@ -110,7 +110,7 @@ fn cli_open_json_and_default_cwd_produce_matching_repo_id() {
     assert!(out_cwd.stderr.is_empty());
     let json_cwd: Value = serde_json::from_slice(&out_cwd.stdout).expect("parse stdout json");
 
-    assert_eq!(json_cwd["api_version"], "0.2.0");
+    assert_eq!(json_cwd["api_version"], "0.3.0");
     assert_eq!(json_cwd["name"], "simple-linear");
     assert_eq!(json_cwd["is_worktree"], false);
     assert_eq!(json_cwd["feature_flags"]["multimedia"], false);
@@ -149,7 +149,7 @@ fn cli_status_before_and_after_open_json_matches_contract() {
     assert_eq!(before.status.code(), Some(0));
     assert!(before.stderr.is_empty());
     let json_before: Value = serde_json::from_slice(&before.stdout).expect("json before");
-    assert_eq!(json_before["api_version"], "0.2.0");
+    assert_eq!(json_before["api_version"], "0.3.0");
     assert_eq!(json_before["workspace_initialized"], false);
     assert_eq!(json_before["index_state"], "not_indexed");
     assert_eq!(json_before["head_branch"], "main");
@@ -229,7 +229,7 @@ fn cli_usage_errors_and_conflicts_normalize_to_exit_code_1_with_empty_stdout() {
     assert_eq!(unknown_flag.status.code(), Some(1));
     assert!(unknown_flag.stdout.is_empty());
     let err_json: Value = serde_json::from_slice(&unknown_flag.stderr).expect("json stderr");
-    assert_eq!(err_json["api_version"], "0.2.0");
+    assert_eq!(err_json["api_version"], "0.3.0");
     assert_eq!(err_json["error"]["code"], "CliUsageError");
 
     // Missing subcommand -> exit 1, empty stdout
@@ -283,7 +283,7 @@ fn cli_repo_not_found_and_bare_repo_return_exit_code_2_with_json_on_stderr() {
     assert_eq!(not_found.status.code(), Some(2));
     assert!(not_found.stdout.is_empty());
     let nf_json: Value = serde_json::from_slice(&not_found.stderr).expect("nf stderr");
-    assert_eq!(nf_json["api_version"], "0.2.0");
+    assert_eq!(nf_json["api_version"], "0.3.0");
     assert_eq!(nf_json["error"]["code"], "RepoNotFound");
 
     let bare_dir = TempDir::new().expect("bare tmp");
@@ -359,7 +359,7 @@ fn cli_verbose_and_help_version_behave_per_contract() {
     assert_eq!(verbose_human.status.code(), Some(0));
     assert!(verbose_human.stderr.is_empty());
     let stdout_text = String::from_utf8(verbose_human.stdout).expect("utf8");
-    assert!(stdout_text.contains("CORE_API_VERSION: 0.2.0"));
+    assert!(stdout_text.contains("CORE_API_VERSION: 0.3.0"));
     assert!(stdout_text.contains("Directorio .git:"));
     assert!(stdout_text.contains("Directorio de datos:"));
     assert!(stdout_text.contains("Flags post-MVP:"));
@@ -398,7 +398,7 @@ fn cli_verbose_and_help_version_behave_per_contract() {
     assert_eq!(version.status.code(), Some(0));
     assert!(version.stderr.is_empty());
     let version_text = String::from_utf8(version.stdout).expect("utf8");
-    assert!(version_text.contains("CORE_API_VERSION 0.2.0"));
+    assert!(version_text.contains("CORE_API_VERSION 0.3.0"));
 }
 
 fn build_merge_commit_repo() -> (TempDir, PathBuf, String, String) {
@@ -522,7 +522,7 @@ fn cli_index_full_incremental_status_and_stale_recovery_work_end_to_end() {
     assert_eq!(idx_out.status.code(), Some(0));
     assert!(idx_out.stderr.is_empty());
     let idx_json: Value = serde_json::from_slice(&idx_out.stdout).expect("parse index json");
-    assert_eq!(idx_json["api_version"], "0.2.0");
+    assert_eq!(idx_json["api_version"], "0.3.0");
     assert_eq!(idx_json["job"]["mode"], "full");
     assert_eq!(idx_json["job"]["status"], "completed");
     assert_eq!(idx_json["job"]["processed_commits"], 4);
@@ -645,7 +645,7 @@ fn cli_index_full_incremental_status_and_stale_recovery_work_end_to_end() {
     assert!(recover.stderr.is_empty());
     let recover_txt = String::from_utf8(recover.stdout).expect("utf8");
     assert!(recover_txt.contains("Indexación completada"));
-    assert!(recover_txt.contains("Versión de esquema: v2"));
+    assert!(recover_txt.contains("Versión de esquema: v3"));
 
     let _ = git_before;
     assert!(!repo_path.join(".git").join("index.db").exists());
@@ -667,7 +667,7 @@ fn cli_index_no_wait_returns_running_handle_and_completes_in_background() {
     assert_eq!(async_out.status.code(), Some(0));
     assert!(async_out.stderr.is_empty());
     let handle_json: Value = serde_json::from_slice(&async_out.stdout).expect("parse async json");
-    assert_eq!(handle_json["api_version"], "0.2.0");
+    assert_eq!(handle_json["api_version"], "0.3.0");
     assert!(handle_json["job"]["job_id"]
         .as_str()
         .is_some_and(|s| s.starts_with("job-")));
