@@ -74,12 +74,16 @@ try {
         $cargoFlags += "--offline"
     }
 
-    Invoke-GateStep "1/5 Verificar fixtures deterministas (simple-linear y merge-commit)" {
+    Invoke-GateStep "1/5 Verificar fixtures deterministas (simple-linear, merge-commit y with-renames)" {
         python fixtures/repos/generate_simple_linear.py --verify
         if ($LASTEXITCODE -ne 0) {
             throw "Fallo la verificacion determinista de simple-linear."
         }
         python fixtures/repos/generate_merge_commit.py --verify
+        if ($LASTEXITCODE -ne 0) {
+            throw "Fallo la verificacion determinista de merge-commit."
+        }
+        python fixtures/repos/generate_with_renames.py --verify
     }
     Invoke-GateStep "2/5 Verificar formato (cargo fmt)" {
         cargo fmt --all -- --check

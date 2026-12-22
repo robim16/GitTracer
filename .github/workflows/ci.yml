@@ -48,12 +48,14 @@ jobs:
             target/
           key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
 
-      - name: Verify deterministic fixtures (simple-linear and merge-commit)
+      - name: Verify deterministic fixtures (simple-linear, merge-commit, and with-renames)
         run: |
           python fixtures/repos/generate_simple_linear.py --verify
           python fixtures/repos/generate_simple_linear.py --verify
           python fixtures/repos/generate_merge_commit.py --verify
           python fixtures/repos/generate_merge_commit.py --verify
+          python fixtures/repos/generate_with_renames.py --verify
+          python fixtures/repos/generate_with_renames.py --verify
 
       - name: Check formatting
         run: cargo fmt --all -- --check

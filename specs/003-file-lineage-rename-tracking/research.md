@@ -17,7 +17,7 @@
   - `renames(true)`
   - `copies(false)` (exclusión explícita de copias)
   - `rename_threshold(50)` (`DEFAULT_RENAME_THRESHOLD = 50`)
-  - `renames_from_rewrites(false)` (evitar falsos positivos agresivos en MVP)
+  - `renames_from_rewrites(true)` (requerido para detectar intercambios simultáneos `A ↔ B` en el mismo commit conforme al Caso Borde #5 de `spec.md`)
 - **Rationale**: `libgit2` (`git2`) es obligatorio por la Constitución (prohibido shell-out a `git`). Con `copies(false)` y `rename_threshold(50)`, los renames y movimientos con edición moderada se detectan de forma estándar (igual a Git por defecto), mientras las copias permanecen como `add` con un nuevo `file_id`.
 - **Alternatives considered**:
   - `copies(true)` (rechazado: mezcla linajes divergentes cuando se copia un template o archivo existente).

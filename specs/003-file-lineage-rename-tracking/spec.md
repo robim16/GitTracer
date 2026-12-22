@@ -5,7 +5,7 @@
 **Etapa del plan**: Etapa 1 — Indexación básica (Semanas 2–4)  
 **Precondición**: `SPEC-002` Done (fusionado en `develop`)  
 **Created**: 2026-12-22  
-**Status**: Ready for Planning  
+**Status**: Completed  
 **Input**: User description: "SPEC-003 (Etapa 1 — Indexación básica, parte 2): detección de renames y movimientos durante la indexación con `git2`, mantenimiento de `file_id` estable y registro de intervalos en `file_path_history` para preservar el linaje completo de cada archivo, operaciones de consulta del Core `file_history(path, follow_renames)` y `commit_summary(hash)`, comando CLI `gittracer history <path>` (salida humana cronológica destacando renames + `--json`), y fixture determinista `with-renames`."
 
 ---
