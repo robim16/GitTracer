@@ -70,6 +70,18 @@ pub enum CoreError {
         found_version: u32,
         max_supported_version: u32,
     },
+
+    /// The requested normalized repository path was not found in the local index or path history.
+    #[error("No se encontró la ruta '{path}' en el historial indexado del repositorio.")]
+    PathNotFound { path: String },
+
+    /// The requested commit hash was not found in the local index.
+    #[error("No se encontró el commit '{hash}' en el índice local. Ejecuta 'gittracer index' si es reciente.")]
+    CommitNotFound { hash: String },
+
+    /// The provided commit hash is empty, non-hexadecimal, out of range, or an ambiguous prefix.
+    #[error("Hash de commit inválido '{hash}': {reason}")]
+    InvalidCommitHash { hash: String, reason: String },
 }
 
 /// Machine-readable JSON error envelope emitted by Core IPC boundaries and CLI `--json` errors.
@@ -124,6 +136,9 @@ impl CoreError {
             Self::IndexJobNotFound { .. } => "IndexJobNotFound",
             Self::IndexCorrupted { .. } => "IndexCorrupted",
             Self::UnsupportedSchemaVersion { .. } => "UnsupportedSchemaVersion",
+            Self::PathNotFound { .. } => "PathNotFound",
+            Self::CommitNotFound { .. } => "CommitNotFound",
+            Self::InvalidCommitHash { .. } => "InvalidCommitHash",
         }
     }
 
@@ -159,6 +174,11 @@ impl CoreError {
                 "found_version": found_version,
                 "max_supported_version": max_supported_version
             })),
+            Self::PathNotFound { path } => Some(json!({ "path": path })),
+            Self::CommitNotFound { hash } => Some(json!({ "hash": hash })),
+            Self::InvalidCommitHash { hash, reason } => {
+                Some(json!({ "hash": hash, "reason": reason }))
+            }
         };
         ErrorEnvelope::new(self.code(), self.to_string(), details)
     }

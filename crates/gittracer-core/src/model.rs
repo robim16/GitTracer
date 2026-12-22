@@ -200,3 +200,78 @@ pub struct RemoveRepoIndexResult {
     pub removed: bool,
     pub removed_at_utc: String,
 }
+
+/// Classification of a file change recorded in `commit_files`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChangeType {
+    Add,
+    Mod,
+    Del,
+    Rename,
+}
+
+/// Single historical event in a file's lineage returned by [`crate::file_history`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileHistoryEntry {
+    pub commit_hash: String,
+    pub parent_hashes: Vec<String>,
+    pub is_merge: bool,
+    pub author_name: String,
+    pub author_email: String,
+    pub authored_at: String,
+    pub message_subject: String,
+    pub path_at_commit: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub old_path_at_commit: Option<String>,
+    pub change_type: ChangeType,
+}
+
+/// Read-only lineage projection returned by [`crate::file_history`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileHistoryResult {
+    pub api_version: String,
+    pub repo_id: String,
+    pub file_id: String,
+    pub requested_path: String,
+    pub resolved_current_path: String,
+    pub is_deleted: bool,
+    pub follow_renames: bool,
+    pub is_stale: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stale_reason: Option<StaleReason>,
+    pub total_entries: usize,
+    pub has_multiple_lineages_for_path: bool,
+    pub entries: Vec<FileHistoryEntry>,
+}
+
+/// File change summary attached to a [`CommitSummary`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommitFileSummary {
+    pub file_id: String,
+    pub path_at_commit: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub old_path_at_commit: Option<String>,
+    pub change_type: ChangeType,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diff_summary: Option<String>,
+}
+
+/// Read-only commit detail projection returned by [`crate::commit_summary`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommitSummary {
+    pub api_version: String,
+    pub repo_id: String,
+    pub hash: String,
+    pub parent_hashes: Vec<String>,
+    pub is_merge: bool,
+    pub author_name: String,
+    pub author_email: String,
+    pub authored_at: String,
+    pub message_subject: String,
+    pub message_body: String,
+    pub is_stale: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stale_reason: Option<StaleReason>,
+    pub files: Vec<CommitFileSummary>,
+}

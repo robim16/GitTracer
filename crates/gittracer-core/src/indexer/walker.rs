@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use git2::{Commit, Delta, DiffOptions, ErrorCode, Oid, Repository, Sort};
+use git2::{Commit, Delta, DiffFindOptions, DiffOptions, ErrorCode, Oid, Repository, Sort};
 
 use crate::db::{CommitFileWriteRecord, CommitWriteRecord};
 use crate::error::CoreError;
@@ -9,6 +9,9 @@ use crate::model::{IndexState, StaleReason};
 use crate::normalize::normalize_repo_relative_path;
 use crate::repo::map_git_error;
 use crate::time_utc::format_unix_seconds_utc;
+
+/// Default similarity percentage passed to `git2::DiffFindOptions::rename_threshold`.
+pub const DEFAULT_RENAME_THRESHOLD: u16 = 50;
 
 /// Read-only ancestry evaluation between `last_indexed_commit` and the repository `HEAD`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -214,7 +217,7 @@ fn extract_commit_files(
     let mut diff_opts = DiffOptions::new();
     diff_opts.include_typechange(true).ignore_submodules(true);
 
-    let diff = repo
+    let mut diff = repo
         .diff_tree_to_tree(
             parent_tree.as_ref(),
             Some(&commit_tree),
@@ -222,13 +225,25 @@ fn extract_commit_files(
         )
         .map_err(|err| map_git_error(&err, git_dir, "diff_tree_to_tree"))?;
 
-    let mut by_path: BTreeMap<String, &'static str> = BTreeMap::new();
+    if parent_tree.is_some() {
+        let mut find_opts = DiffFindOptions::new();
+        find_opts
+            .renames(true)
+            .copies(false)
+            .rename_threshold(DEFAULT_RENAME_THRESHOLD)
+            .renames_from_rewrites(true);
+        diff.find_similar(Some(&mut find_opts))
+            .map_err(|err| map_git_error(&err, git_dir, "find_similar_renames"))?;
+    }
+
+    let mut by_path: BTreeMap<String, CommitFileWriteRecord> = BTreeMap::new();
     for delta in diff.deltas() {
-        let change_type = match delta.status() {
+        let status = delta.status();
+        let change_type = match status {
             Delta::Added | Delta::Copied => "add",
             Delta::Modified | Delta::Typechange => "mod",
             Delta::Deleted => "del",
-            Delta::Renamed => "mod",
+            Delta::Renamed => "rename",
             Delta::Untracked
             | Delta::Ignored
             | Delta::Unreadable
@@ -238,7 +253,7 @@ fn extract_commit_files(
             }
         };
 
-        let raw_bytes = if delta.status() == Delta::Deleted {
+        let raw_bytes = if status == Delta::Deleted {
             delta
                 .old_file()
                 .path_bytes()
@@ -255,13 +270,30 @@ fn extract_commit_files(
         };
         let raw_str = String::from_utf8_lossy(bytes);
         let normalized_path = normalize_repo_relative_path(&raw_str)?;
-        by_path.insert(normalized_path, change_type);
+
+        let old_path = if status == Delta::Renamed {
+            match delta.old_file().path_bytes() {
+                Some(old_bytes) => {
+                    let old_raw = String::from_utf8_lossy(old_bytes);
+                    Some(normalize_repo_relative_path(&old_raw)?)
+                }
+                None => None,
+            }
+        } else {
+            None
+        };
+
+        by_path.insert(
+            normalized_path.clone(),
+            CommitFileWriteRecord {
+                path: normalized_path,
+                old_path,
+                change_type,
+            },
+        );
     }
 
-    Ok(by_path
-        .into_iter()
-        .map(|(path, change_type)| CommitFileWriteRecord { path, change_type })
-        .collect())
+    Ok(by_path.into_values().collect())
 }
 
 fn read_head_oid_if_born(repo: &Repository, git_dir: &Path) -> Result<Option<String>, CoreError> {

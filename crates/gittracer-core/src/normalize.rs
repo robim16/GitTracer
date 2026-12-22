@@ -197,6 +197,54 @@ pub fn derive_provisional_file_id(repo_id: &str, normalized_path: &str) -> Strin
     format!("f-{hex_prefix}")
 }
 
+/// Derives a deterministic lineage `file_id` (`f-<sha256_16>`) from `(repo_id, first_seen_commit, initial_path)`
+/// so repeated full reindexes yield identical identifiers and recreated files at the same path remain distinct.
+#[must_use]
+pub fn derive_lineage_file_id(
+    repo_id: &str,
+    first_seen_commit: &str,
+    initial_path: &str,
+) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(repo_id.as_bytes());
+    hasher.update(b"\0");
+    hasher.update(first_seen_commit.as_bytes());
+    hasher.update(b"\0");
+    hasher.update(initial_path.as_bytes());
+    let digest = hasher.finalize();
+
+    let mut hex_prefix = String::with_capacity(16);
+    for byte in digest.iter().take(8) {
+        hex_prefix.push(hex_nibble(byte >> 4));
+        hex_prefix.push(hex_nibble(byte & 0x0f));
+    }
+    format!("f-{hex_prefix}")
+}
+
+/// Validates and lowercases a full or abbreviated commit hash (`7..=40` ASCII hex characters).
+pub fn validate_commit_hash(raw: &str) -> Result<String, CoreError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(CoreError::InvalidCommitHash {
+            hash: raw.to_owned(),
+            reason: "El hash de commit está vacío.".to_owned(),
+        });
+    }
+    if !(7..=40).contains(&trimmed.len()) {
+        return Err(CoreError::InvalidCommitHash {
+            hash: trimmed.to_owned(),
+            reason: "La longitud debe estar entre 7 y 40 caracteres hexadecimales.".to_owned(),
+        });
+    }
+    if !trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(CoreError::InvalidCommitHash {
+            hash: trimmed.to_owned(),
+            reason: "El hash contiene caracteres no hexadecimales.".to_owned(),
+        });
+    }
+    Ok(trimmed.to_ascii_lowercase())
+}
+
 const fn hex_nibble(nibble: u8) -> char {
     match nibble {
         0..=9 => (b'0' + nibble) as char,
@@ -209,7 +257,10 @@ const fn hex_nibble(nibble: u8) -> char {
 mod tests {
     use std::path::Path;
 
-    use super::{derive_repo_id, normalize_repo_relative_path, strip_windows_verbatim};
+    use super::{
+        derive_lineage_file_id, derive_repo_id, normalize_repo_relative_path,
+        strip_windows_verbatim, validate_commit_hash,
+    };
 
     #[test]
     fn strip_verbatim_handles_local_and_unc_prefixes() {
@@ -246,5 +297,32 @@ mod tests {
 
         let fallback = derive_repo_id(Path::new("/tmp/___"));
         assert!(fallback.starts_with("repo-"));
+    }
+
+    #[test]
+    fn derive_lineage_file_id_is_deterministic_and_sensitive_to_commit_and_path() {
+        let a1 = derive_lineage_file_id("repo-1", "aaaaaaa1111111", "src/a.txt");
+        let a2 = derive_lineage_file_id("repo-1", "aaaaaaa1111111", "src/a.txt");
+        let b = derive_lineage_file_id("repo-1", "bbbbbbb2222222", "src/a.txt");
+        let c = derive_lineage_file_id("repo-1", "aaaaaaa1111111", "src/b.txt");
+        assert_eq!(a1, a2);
+        assert!(a1.starts_with("f-"));
+        assert_eq!(a1.len(), 18);
+        assert_ne!(a1, b);
+        assert_ne!(a1, c);
+    }
+
+    #[test]
+    fn validate_commit_hash_accepts_short_and_full_hex_and_rejects_invalid() {
+        assert_eq!(
+            validate_commit_hash("ABCDEF0").expect("valid short hash"),
+            "abcdef0"
+        );
+        let full = "0123456789abcdef0123456789abcdef01234567";
+        assert_eq!(validate_commit_hash(full).expect("valid full hash"), full);
+        assert!(validate_commit_hash("").is_err());
+        assert!(validate_commit_hash("abc12").is_err());
+        assert!(validate_commit_hash("zzzzzzz").is_err());
+        assert!(validate_commit_hash(&format!("{full}0")).is_err());
     }
 }

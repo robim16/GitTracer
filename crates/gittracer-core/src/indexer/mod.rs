@@ -1,6 +1,6 @@
 pub mod walker;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -16,7 +16,8 @@ use crate::data_dir::{
 use crate::db::{
     ensure_repository_row, finalize_index_job_success, finish_job_failed, get_job_by_id,
     insert_job_running, open_read_only_if_exists, open_read_write_and_migrate, read_db_summary,
-    recover_orphaned_running_jobs, upsert_commit_chunk, CommitWriteRecord, FinalizeIndexJobParams,
+    recover_orphaned_running_jobs, replace_full_index_and_complete, update_job_progress,
+    upsert_commit_chunk, CommitWriteRecord, FinalizeIndexJobParams,
 };
 use crate::error::CoreError;
 use crate::model::{
@@ -229,46 +230,65 @@ fn run_background_index_job(
         let total = u64::try_from(oids.len()).unwrap_or(u64::MAX);
         total_opt = Some(total);
 
-        let mut valid_hashes_full = if mode == IndexMode::Full {
-            Some(HashSet::with_capacity(oids.len()))
-        } else {
-            None
-        };
-
-        let mut chunk: Vec<CommitWriteRecord> = Vec::with_capacity(COMMIT_CHUNK_SIZE);
-        for oid in oids {
-            let record = extract_commit_record(&repo, git_dir, oid)?;
-            if let Some(ref mut set) = valid_hashes_full {
-                set.insert(record.hash.clone());
+        if mode == IndexMode::Full {
+            let mut all_records: Vec<CommitWriteRecord> = Vec::with_capacity(oids.len());
+            for oid in oids {
+                let record = extract_commit_record(&repo, git_dir, oid)?;
+                all_records.push(record);
+                processed += 1;
+                if processed % u64::try_from(COMMIT_CHUNK_SIZE).unwrap_or(32) == 0 {
+                    let _ = update_job_progress(&conn, job_id, processed, Some(total));
+                }
             }
-            chunk.push(record);
-            if chunk.len() >= COMMIT_CHUNK_SIZE {
+
+            let finished_at = now_utc_iso8601();
+            replace_full_index_and_complete(
+                &mut conn,
+                &FinalizeIndexJobParams {
+                    repo_id,
+                    job_id,
+                    mode,
+                    valid_hashes_in_full: None,
+                    target_head_commit: head_hash.as_deref(),
+                    processed_commits: processed,
+                    total_commits: total,
+                    finished_at_utc: &finished_at,
+                },
+                &all_records,
+            )?;
+        } else {
+            let mut chunk: Vec<CommitWriteRecord> = Vec::with_capacity(COMMIT_CHUNK_SIZE);
+            for oid in oids {
+                let record = extract_commit_record(&repo, git_dir, oid)?;
+                chunk.push(record);
+                if chunk.len() >= COMMIT_CHUNK_SIZE {
+                    processed += u64::try_from(chunk.len()).unwrap_or(0);
+                    upsert_commit_chunk(&mut conn, repo_id, job_id, &chunk, processed, total)?;
+                    chunk.clear();
+                }
+            }
+
+            if !chunk.is_empty() {
                 processed += u64::try_from(chunk.len()).unwrap_or(0);
                 upsert_commit_chunk(&mut conn, repo_id, job_id, &chunk, processed, total)?;
                 chunk.clear();
             }
-        }
 
-        if !chunk.is_empty() {
-            processed += u64::try_from(chunk.len()).unwrap_or(0);
-            upsert_commit_chunk(&mut conn, repo_id, job_id, &chunk, processed, total)?;
-            chunk.clear();
+            let finished_at = now_utc_iso8601();
+            finalize_index_job_success(
+                &mut conn,
+                &FinalizeIndexJobParams {
+                    repo_id,
+                    job_id,
+                    mode,
+                    valid_hashes_in_full: None,
+                    target_head_commit: head_hash.as_deref(),
+                    processed_commits: processed,
+                    total_commits: total,
+                    finished_at_utc: &finished_at,
+                },
+            )?;
         }
-
-        let finished_at = now_utc_iso8601();
-        finalize_index_job_success(
-            &mut conn,
-            &FinalizeIndexJobParams {
-                repo_id,
-                job_id,
-                mode,
-                valid_hashes_in_full: valid_hashes_full.as_ref(),
-                target_head_commit: head_hash.as_deref(),
-                processed_commits: processed,
-                total_commits: total,
-                finished_at_utc: &finished_at,
-            },
-        )?;
 
         Ok(())
     })();

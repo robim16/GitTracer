@@ -1,4 +1,5 @@
 pub mod migrations;
+pub mod queries;
 
 use std::collections::HashSet;
 use std::fs;
@@ -10,7 +11,7 @@ use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBeha
 
 use crate::error::{map_io_error, CoreError};
 use crate::model::{IndexJobInfo, IndexJobStatus, IndexMode};
-use crate::normalize::{derive_provisional_file_id, host_path_to_string};
+use crate::normalize::{derive_lineage_file_id, host_path_to_string};
 
 use self::migrations::{inspect_schema_version, map_sqlite_corrupt_or_io, migrate_to_latest};
 
@@ -28,10 +29,12 @@ pub struct CommitWriteRecord {
     pub files: Vec<CommitFileWriteRecord>,
 }
 
-/// Parsed file change record ready for idempotent persistence into `files` and `commit_files`.
-#[derive(Debug, Clone)]
+/// Parsed file change record ready for idempotent persistence into `files`, `file_path_history`,
+/// and `commit_files`.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommitFileWriteRecord {
     pub path: String,
+    pub old_path: Option<String>,
     pub change_type: &'static str,
 }
 
@@ -365,7 +368,7 @@ pub fn upsert_commit_chunk(
             message: err.to_string(),
         })?;
 
-    upsert_commits_in_tx(&tx, repo_id, chunk)?;
+    upsert_commits_in_tx(&tx, repo_id, chunk, true)?;
 
     let progress = compute_progress(processed_so_far, Some(total_commits), false);
     tx.execute(
@@ -467,11 +470,106 @@ pub fn finalize_index_job_success(
     Ok(())
 }
 
+/// Atomically replaces the repository's indexed commits, files, path intervals, and commit-file
+/// entries in a single IMMEDIATE transaction, advancing `last_indexed_commit` and marking the job
+/// `completed`. If anything fails, the previous index state remains untouched.
+pub fn replace_full_index_and_complete(
+    conn: &mut Connection,
+    params: &FinalizeIndexJobParams<'_>,
+    commits: &[CommitWriteRecord],
+) -> Result<(), CoreError> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|err| CoreError::IoError {
+            operation: "begin_replace_full_index".to_owned(),
+            message: err.to_string(),
+        })?;
+
+    tx.execute(
+        "DELETE FROM file_path_history WHERE repo_id = ?1;",
+        [params.repo_id],
+    )
+    .map_err(|err| CoreError::IoError {
+        operation: "clear_file_path_history".to_owned(),
+        message: err.to_string(),
+    })?;
+
+    tx.execute(
+        "DELETE FROM commit_files WHERE commit_hash IN (SELECT hash FROM commits WHERE repo_id = ?1);",
+        [params.repo_id],
+    )
+    .map_err(|err| CoreError::IoError {
+        operation: "clear_commit_files".to_owned(),
+        message: err.to_string(),
+    })?;
+
+    tx.execute("DELETE FROM files WHERE repo_id = ?1;", [params.repo_id])
+        .map_err(|err| CoreError::IoError {
+            operation: "clear_files".to_owned(),
+            message: err.to_string(),
+        })?;
+
+    tx.execute("DELETE FROM commits WHERE repo_id = ?1;", [params.repo_id])
+        .map_err(|err| CoreError::IoError {
+            operation: "clear_commits".to_owned(),
+            message: err.to_string(),
+        })?;
+
+    upsert_commits_in_tx(&tx, params.repo_id, commits, false)?;
+
+    tx.execute(
+        "UPDATE repositories SET last_indexed_commit = ?2 WHERE id = ?1;",
+        rusqlite::params![params.repo_id, params.target_head_commit],
+    )
+    .map_err(|err| CoreError::IoError {
+        operation: "update_last_indexed_commit".to_owned(),
+        message: err.to_string(),
+    })?;
+
+    tx.execute(
+        r#"
+        UPDATE index_jobs
+        SET status = 'completed',
+            processed_commits = ?2,
+            total_commits = ?3,
+            progress = 1.0,
+            error = NULL,
+            finished_at = ?4
+        WHERE job_id = ?1;
+        "#,
+        rusqlite::params![
+            params.job_id,
+            i64::try_from(params.processed_commits).unwrap_or(i64::MAX),
+            i64::try_from(params.total_commits).unwrap_or(i64::MAX),
+            params.finished_at_utc,
+        ],
+    )
+    .map_err(|err| CoreError::IoError {
+        operation: "complete_index_job".to_owned(),
+        message: err.to_string(),
+    })?;
+
+    tx.commit().map_err(|err| CoreError::IoError {
+        operation: "commit_replace_full_index".to_owned(),
+        message: err.to_string(),
+    })?;
+
+    Ok(())
+}
+
 fn upsert_commits_in_tx(
     tx: &rusqlite::Transaction<'_>,
     repo_id: &str,
     chunk: &[CommitWriteRecord],
+    skip_existing: bool,
 ) -> Result<(), CoreError> {
+    let mut exists_stmt = tx
+        .prepare_cached("SELECT 1 FROM commits WHERE repo_id = ?1 AND hash = ?2;")
+        .map_err(|err| CoreError::IoError {
+            operation: "prepare_commit_exists".to_owned(),
+            message: err.to_string(),
+        })?;
+
     let mut commit_stmt = tx
         .prepare_cached(
             r#"
@@ -494,18 +592,96 @@ fn upsert_commits_in_tx(
             message: err.to_string(),
         })?;
 
-    let mut file_stmt = tx
+    let mut find_active_stmt = tx
         .prepare_cached(
             r#"
-            INSERT INTO files (
-                file_id, repo_id, current_path, first_seen_commit, last_seen_commit
-            ) VALUES (?1, ?2, ?3, ?4, ?5)
-            ON CONFLICT(repo_id, current_path) DO UPDATE SET
-                last_seen_commit = excluded.last_seen_commit;
+            SELECT file_id FROM files
+            WHERE repo_id = ?1 AND current_path = ?2 AND is_deleted = 0
+            LIMIT 1;
             "#,
         )
         .map_err(|err| CoreError::IoError {
-            operation: "prepare_upsert_file".to_owned(),
+            operation: "prepare_find_active_file".to_owned(),
+            message: err.to_string(),
+        })?;
+
+    let mut insert_file_stmt = tx
+        .prepare_cached(
+            r#"
+            INSERT INTO files (
+                file_id, repo_id, current_path, first_seen_commit, last_seen_commit, is_deleted
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6);
+            "#,
+        )
+        .map_err(|err| CoreError::IoError {
+            operation: "prepare_insert_file".to_owned(),
+            message: err.to_string(),
+        })?;
+
+    let mut mark_deleted_stmt = tx
+        .prepare_cached(
+            r#"
+            UPDATE files
+            SET is_deleted = 1,
+                last_seen_commit = ?2
+            WHERE file_id = ?1;
+            "#,
+        )
+        .map_err(|err| CoreError::IoError {
+            operation: "prepare_mark_file_deleted".to_owned(),
+            message: err.to_string(),
+        })?;
+
+    let mut activate_renamed_stmt = tx
+        .prepare_cached(
+            r#"
+            UPDATE files
+            SET current_path = ?2,
+                last_seen_commit = ?3,
+                is_deleted = 0
+            WHERE file_id = ?1;
+            "#,
+        )
+        .map_err(|err| CoreError::IoError {
+            operation: "prepare_activate_renamed_file".to_owned(),
+            message: err.to_string(),
+        })?;
+
+    let mut touch_file_stmt = tx
+        .prepare_cached(
+            r#"
+            UPDATE files
+            SET last_seen_commit = ?2
+            WHERE file_id = ?1;
+            "#,
+        )
+        .map_err(|err| CoreError::IoError {
+            operation: "prepare_touch_file".to_owned(),
+            message: err.to_string(),
+        })?;
+
+    let mut close_interval_stmt = tx
+        .prepare_cached(
+            r#"
+            UPDATE file_path_history
+            SET end_commit = ?3
+            WHERE file_id = ?1 AND path = ?2 AND end_commit IS NULL;
+            "#,
+        )
+        .map_err(|err| CoreError::IoError {
+            operation: "prepare_close_interval".to_owned(),
+            message: err.to_string(),
+        })?;
+
+    let mut open_interval_stmt = tx
+        .prepare_cached(
+            r#"
+            INSERT INTO file_path_history (repo_id, file_id, path, start_commit, end_commit)
+            VALUES (?1, ?2, ?3, ?4, ?5);
+            "#,
+        )
+        .map_err(|err| CoreError::IoError {
+            operation: "prepare_open_interval".to_owned(),
             message: err.to_string(),
         })?;
 
@@ -513,10 +689,11 @@ fn upsert_commits_in_tx(
         .prepare_cached(
             r#"
             INSERT INTO commit_files (
-                commit_hash, file_id, path_at_commit, change_type, diff_summary
-            ) VALUES (?1, ?2, ?3, ?4, NULL)
+                commit_hash, file_id, path_at_commit, old_path_at_commit, change_type, diff_summary
+            ) VALUES (?1, ?2, ?3, ?4, ?5, NULL)
             ON CONFLICT(commit_hash, path_at_commit) DO UPDATE SET
                 file_id = excluded.file_id,
+                old_path_at_commit = excluded.old_path_at_commit,
                 change_type = excluded.change_type;
             "#,
         )
@@ -526,6 +703,19 @@ fn upsert_commits_in_tx(
         })?;
 
     for commit in chunk {
+        if skip_existing {
+            let already_exists: Option<i64> = exists_stmt
+                .query_row(params![repo_id, commit.hash], |row| row.get(0))
+                .optional()
+                .map_err(|err| CoreError::IoError {
+                    operation: "check_commit_exists".to_owned(),
+                    message: err.to_string(),
+                })?;
+            if already_exists.is_some() {
+                continue;
+            }
+        }
+
         let parents_json =
             serde_json::to_string(&commit.parent_hashes).map_err(|err| CoreError::IoError {
                 operation: "serialize_parent_hashes".to_owned(),
@@ -550,23 +740,233 @@ fn upsert_commits_in_tx(
                 message: err.to_string(),
             })?;
 
+        // Phase 1: snapshot active file_ids before mutating `files` so simultaneous swaps
+        // (`A -> B` and `B -> A` in the same commit) never collide or lose identity.
+        let mut resolved_ids: Vec<Option<String>> = Vec::with_capacity(commit.files.len());
         for file in &commit.files {
-            let file_id = derive_provisional_file_id(repo_id, &file.path);
-            file_stmt
-                .execute(params![
-                    file_id,
-                    repo_id,
-                    file.path,
-                    commit.hash,
-                    commit.hash,
-                ])
+            let lookup_path = if file.change_type == "rename" {
+                file.old_path.as_deref().unwrap_or(file.path.as_str())
+            } else {
+                file.path.as_str()
+            };
+            let existing: Option<String> = find_active_stmt
+                .query_row(params![repo_id, lookup_path], |row| row.get(0))
+                .optional()
                 .map_err(|err| CoreError::IoError {
-                    operation: "execute_upsert_file".to_owned(),
+                    operation: "find_active_file".to_owned(),
                     message: err.to_string(),
                 })?;
+            resolved_ids.push(existing);
+        }
+
+        // Phase 2: release old paths for `del` and `rename` entries first.
+        for (file, resolved) in commit.files.iter().zip(resolved_ids.iter()) {
+            if file.change_type == "del" {
+                if let Some(ref fid) = resolved {
+                    mark_deleted_stmt
+                        .execute(params![fid, commit.hash])
+                        .map_err(|err| CoreError::IoError {
+                            operation: "mark_file_deleted".to_owned(),
+                            message: err.to_string(),
+                        })?;
+                    close_interval_stmt
+                        .execute(params![fid, file.path, commit.hash])
+                        .map_err(|err| CoreError::IoError {
+                            operation: "close_deleted_interval".to_owned(),
+                            message: err.to_string(),
+                        })?;
+                }
+            } else if file.change_type == "rename" {
+                if let (Some(ref fid), Some(ref old_path)) = (resolved, &file.old_path) {
+                    mark_deleted_stmt
+                        .execute(params![fid, commit.hash])
+                        .map_err(|err| CoreError::IoError {
+                            operation: "release_renamed_file_path".to_owned(),
+                            message: err.to_string(),
+                        })?;
+                    close_interval_stmt
+                        .execute(params![fid, old_path, commit.hash])
+                        .map_err(|err| CoreError::IoError {
+                            operation: "close_renamed_interval".to_owned(),
+                            message: err.to_string(),
+                        })?;
+                }
+            }
+        }
+
+        // Phase 3: apply renames, additions, modifications, and persist `commit_files`.
+        for (file, resolved) in commit.files.iter().zip(resolved_ids.iter()) {
+            let final_file_id: String = match file.change_type {
+                "rename" => {
+                    let fid = if let Some(ref existing_fid) = resolved {
+                        activate_renamed_stmt
+                            .execute(params![existing_fid, file.path, commit.hash])
+                            .map_err(|err| CoreError::IoError {
+                                operation: "activate_renamed_file".to_owned(),
+                                message: err.to_string(),
+                            })?;
+                        existing_fid.clone()
+                    } else {
+                        let new_fid = derive_lineage_file_id(repo_id, &commit.hash, &file.path);
+                        insert_file_stmt
+                            .execute(params![
+                                new_fid,
+                                repo_id,
+                                file.path,
+                                commit.hash,
+                                commit.hash,
+                                0_i64,
+                            ])
+                            .map_err(|err| CoreError::IoError {
+                                operation: "insert_orphan_renamed_file".to_owned(),
+                                message: err.to_string(),
+                            })?;
+                        new_fid
+                    };
+
+                    open_interval_stmt
+                        .execute(params![
+                            repo_id,
+                            fid,
+                            file.path,
+                            commit.hash,
+                            Option::<String>::None,
+                        ])
+                        .map_err(|err| CoreError::IoError {
+                            operation: "open_renamed_interval".to_owned(),
+                            message: err.to_string(),
+                        })?;
+                    fid
+                }
+                "add" => {
+                    // On merge commits diffed against parents[0], a file added on the merged side
+                    // branch may already be active in `files`; reuse its active lineage when live.
+                    if let Some(ref existing_fid) = resolved {
+                        touch_file_stmt
+                            .execute(params![existing_fid, commit.hash])
+                            .map_err(|err| CoreError::IoError {
+                                operation: "touch_merged_added_file".to_owned(),
+                                message: err.to_string(),
+                            })?;
+                        existing_fid.clone()
+                    } else {
+                        let new_fid = derive_lineage_file_id(repo_id, &commit.hash, &file.path);
+                        insert_file_stmt
+                            .execute(params![
+                                new_fid,
+                                repo_id,
+                                file.path,
+                                commit.hash,
+                                commit.hash,
+                                0_i64,
+                            ])
+                            .map_err(|err| CoreError::IoError {
+                                operation: "insert_added_file".to_owned(),
+                                message: err.to_string(),
+                            })?;
+                        open_interval_stmt
+                            .execute(params![
+                                repo_id,
+                                new_fid,
+                                file.path,
+                                commit.hash,
+                                Option::<String>::None,
+                            ])
+                            .map_err(|err| CoreError::IoError {
+                                operation: "open_added_interval".to_owned(),
+                                message: err.to_string(),
+                            })?;
+                        new_fid
+                    }
+                }
+                "del" => {
+                    if let Some(ref existing_fid) = resolved {
+                        existing_fid.clone()
+                    } else {
+                        let new_fid = derive_lineage_file_id(repo_id, &commit.hash, &file.path);
+                        insert_file_stmt
+                            .execute(params![
+                                new_fid,
+                                repo_id,
+                                file.path,
+                                commit.hash,
+                                commit.hash,
+                                1_i64,
+                            ])
+                            .map_err(|err| CoreError::IoError {
+                                operation: "insert_tombstone_file".to_owned(),
+                                message: err.to_string(),
+                            })?;
+                        open_interval_stmt
+                            .execute(params![
+                                repo_id,
+                                new_fid,
+                                file.path,
+                                commit.hash,
+                                commit.hash,
+                            ])
+                            .map_err(|err| CoreError::IoError {
+                                operation: "open_tombstone_interval".to_owned(),
+                                message: err.to_string(),
+                            })?;
+                        new_fid
+                    }
+                }
+                _ => {
+                    if let Some(ref existing_fid) = resolved {
+                        touch_file_stmt
+                            .execute(params![existing_fid, commit.hash])
+                            .map_err(|err| CoreError::IoError {
+                                operation: "touch_modified_file".to_owned(),
+                                message: err.to_string(),
+                            })?;
+                        existing_fid.clone()
+                    } else {
+                        let new_fid = derive_lineage_file_id(repo_id, &commit.hash, &file.path);
+                        insert_file_stmt
+                            .execute(params![
+                                new_fid,
+                                repo_id,
+                                file.path,
+                                commit.hash,
+                                commit.hash,
+                                0_i64,
+                            ])
+                            .map_err(|err| CoreError::IoError {
+                                operation: "insert_modified_missing_file".to_owned(),
+                                message: err.to_string(),
+                            })?;
+                        open_interval_stmt
+                            .execute(params![
+                                repo_id,
+                                new_fid,
+                                file.path,
+                                commit.hash,
+                                Option::<String>::None,
+                            ])
+                            .map_err(|err| CoreError::IoError {
+                                operation: "open_modified_missing_interval".to_owned(),
+                                message: err.to_string(),
+                            })?;
+                        new_fid
+                    }
+                }
+            };
+
+            let old_path_col = if file.change_type == "rename" {
+                file.old_path.as_deref()
+            } else {
+                None
+            };
 
             commit_file_stmt
-                .execute(params![commit.hash, file_id, file.path, file.change_type])
+                .execute(params![
+                    commit.hash,
+                    final_file_id,
+                    file.path,
+                    old_path_col,
+                    file.change_type
+                ])
                 .map_err(|err| CoreError::IoError {
                     operation: "execute_upsert_commit_file".to_owned(),
                     message: err.to_string(),
