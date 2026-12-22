@@ -2,8 +2,8 @@ use std::env;
 use std::io::{self, IsTerminal, Write};
 
 use gittracer_core::{
-    CoreError, ErrorEnvelope, IndexJobHandle, IndexJobInfo, IndexMode, IndexState, IndexStatus,
-    RepoHandle, RepoStatus, WorktreeEntryKind,
+    ChangeType, CoreError, ErrorEnvelope, FileHistoryResult, IndexJobHandle, IndexJobInfo,
+    IndexMode, IndexState, IndexStatus, RepoHandle, RepoStatus, WorktreeEntryKind,
 };
 use serde::Serialize;
 
@@ -339,6 +339,105 @@ fn index_state_label(state: IndexState, color: bool) -> String {
             color,
         ),
         IndexState::Indexing => style("Indexación en curso", "36", color),
+    }
+}
+
+/// Emits a non-blocking warning in Spanish to `stderr` when query data comes from a `stale` index.
+pub fn write_stale_warning() {
+    let mut stderr = io::stderr().lock();
+    let color = should_use_color(stderr.is_terminal());
+    let prefix = style("Advertencia", "1;33", color);
+    let _ = writeln!(
+        stderr,
+        "{prefix}: el índice está desactualizado (stale). Ejecuta 'gittracer index --full' para actualizarlo."
+    );
+    let _ = stderr.flush();
+}
+
+/// Renders the result of `gittracer history <path>` to `stdout`.
+pub fn write_history_success(
+    result: &FileHistoryResult,
+    json: bool,
+    verbose: bool,
+) -> io::Result<()> {
+    let mut stdout = io::stdout().lock();
+    if json {
+        let serialized = serde_json::to_string_pretty(result).map_err(io::Error::other)?;
+        writeln!(stdout, "{serialized}")?;
+        return stdout.flush();
+    }
+
+    let color = should_use_color(stdout.is_terminal());
+    let title = style("Historial de", "1;36", color);
+    writeln!(stdout, "{title}: {}", result.resolved_current_path)?;
+    writeln!(stdout, "Archivo ID:   {}", result.file_id)?;
+
+    let status_text = if result.is_deleted {
+        style("eliminado", "31", color)
+    } else {
+        style("activo", "32", color)
+    };
+    let follow_text = if result.follow_renames { "sí" } else { "no" };
+    writeln!(
+        stdout,
+        "Estado:       {status_text} ({} eventos, seguimiento de renames: {follow_text})",
+        result.total_entries
+    )?;
+
+    if result.requested_path != result.resolved_current_path {
+        writeln!(stdout, "Ruta pedida:  {}", result.requested_path)?;
+    }
+    if result.has_multiple_lineages_for_path {
+        writeln!(
+            stdout,
+            "Nota:         existen múltiples linajes históricos para esta ruta (se muestra el más reciente)."
+        )?;
+    }
+    writeln!(stdout)?;
+
+    for entry in &result.entries {
+        let short_hash: String = entry.commit_hash.chars().take(7).collect();
+        let badge = change_type_badge(entry.change_type, color);
+        writeln!(
+            stdout,
+            "  {badge} {}  {}  {} ({} <{}>)",
+            entry.authored_at,
+            short_hash,
+            entry.message_subject,
+            entry.author_name,
+            entry.author_email
+        )?;
+        if entry.change_type == ChangeType::Rename {
+            let old_p = entry.old_path_at_commit.as_deref().unwrap_or("?");
+            writeln!(
+                stdout,
+                "           rename: {old_p} -> {}",
+                entry.path_at_commit
+            )?;
+        }
+    }
+
+    if verbose {
+        writeln!(stdout)?;
+        writeln!(stdout, "Diagnóstico técnico:")?;
+        writeln!(stdout, "  CORE_API_VERSION: {}", result.api_version)?;
+        writeln!(stdout, "  Repositorio ID:   {}", result.repo_id)?;
+        writeln!(
+            stdout,
+            "  Índice stale:     {}",
+            if result.is_stale { "sí" } else { "no" }
+        )?;
+    }
+
+    stdout.flush()
+}
+
+fn change_type_badge(change_type: ChangeType, color: bool) -> String {
+    match change_type {
+        ChangeType::Add => style("[add]   ", "32", color),
+        ChangeType::Mod => style("[mod]   ", "34", color),
+        ChangeType::Del => style("[del]   ", "31", color),
+        ChangeType::Rename => style("[rename]", "1;35", color),
     }
 }
 

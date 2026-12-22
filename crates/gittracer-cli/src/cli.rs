@@ -30,7 +30,7 @@ pub struct Cli {
     pub command: Option<Commands>,
 }
 
-/// Subcommands supported in Stage 0 and Stage 1 (Part 1).
+/// Subcommands supported in Stage 0 and Stage 1.
 #[derive(Debug, Subcommand)]
 pub enum Commands {
     /// Abre y registra un repositorio Git local preparando su espacio aislado
@@ -49,6 +49,15 @@ pub enum Commands {
         /// Inicia la indexación en segundo plano y retorna el identificador del trabajo sin esperar
         #[arg(long = "no-wait")]
         no_wait: bool,
+    },
+    /// Muestra la evolución cronológica de un archivo siguiendo renames por defecto
+    History {
+        /// Ruta relativa al repositorio del archivo a consultar
+        #[arg(value_name = "PATH")]
+        path: String,
+        /// Desactiva el seguimiento de renames (solo coincidencias exactas de ruta)
+        #[arg(long = "no-follow")]
+        no_follow: bool,
     },
     /// Internal detached worker used by `gittracer index --no-wait`
     #[command(name = "__index-worker", hide = true)]

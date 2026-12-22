@@ -21,11 +21,14 @@ pub const EXIT_INTERNAL_CORE_OR_IO: i32 = 10;
 pub const fn exit_code_for_core_error(err: &CoreError) -> i32 {
     match err {
         CoreError::InvalidPath { .. }
+        | CoreError::InvalidCommitHash { .. }
         | CoreError::StaleIndexRequiresFull { .. }
         | CoreError::IndexJobInProgress { .. } => EXIT_USAGE_OR_VALIDATION,
         CoreError::RepoNotFound { .. }
         | CoreError::BareRepositoryUnsupported { .. }
         | CoreError::NotIndexed { .. }
+        | CoreError::PathNotFound { .. }
+        | CoreError::CommitNotFound { .. }
         | CoreError::IndexJobNotFound { .. } => EXIT_NOT_FOUND_OR_UNSUPPORTED,
         CoreError::PermissionDenied { .. }
         | CoreError::IoError { .. }
@@ -82,6 +85,23 @@ mod tests {
                 message: "g".into()
             }),
             EXIT_INTERNAL_CORE_OR_IO
+        );
+        assert_eq!(
+            exit_code_for_core_error(&CoreError::PathNotFound { path: "x".into() }),
+            EXIT_NOT_FOUND_OR_UNSUPPORTED
+        );
+        assert_eq!(
+            exit_code_for_core_error(&CoreError::CommitNotFound {
+                hash: "abcdef0".into()
+            }),
+            EXIT_NOT_FOUND_OR_UNSUPPORTED
+        );
+        assert_eq!(
+            exit_code_for_core_error(&CoreError::InvalidCommitHash {
+                hash: "xyz".into(),
+                reason: "r".into()
+            }),
+            EXIT_USAGE_OR_VALIDATION
         );
     }
 }

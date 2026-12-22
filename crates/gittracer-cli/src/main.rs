@@ -19,8 +19,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use clap::error::ErrorKind;
 use clap::Parser;
 use gittracer_core::{
-    index_status, open_repo, reindex, repo_status, wait_for_index_job, CoreError, IndexJobHandle,
-    IndexJobStatus, IndexMode, IndexState, CORE_API_VERSION,
+    file_history, index_status, open_repo, reindex, repo_status, wait_for_index_job, CoreError,
+    IndexJobHandle, IndexJobStatus, IndexMode, IndexState, CORE_API_VERSION,
 };
 use serde::{Deserialize, Serialize};
 
@@ -55,7 +55,7 @@ fn main() -> ExitCode {
     let Some(command) = cli.command else {
         output::write_cli_error(
             "CliUsageError",
-            "Se requiere un subcomando ('open', 'status' o 'index'). Ejecuta 'gittracer --help' para más información.",
+            "Se requiere un subcomando ('open', 'status', 'index' o 'history'). Ejecuta 'gittracer --help' para más información.",
             cli.json,
         );
         return exit_code(exit_codes::EXIT_USAGE_OR_VALIDATION);
@@ -66,6 +66,9 @@ fn main() -> ExitCode {
         Commands::Status => run_status(cli.repo, cli.json, cli.verbose),
         Commands::Index { full, no_wait } => {
             run_index(cli.repo, full, no_wait, cli.json, cli.verbose)
+        }
+        Commands::History { path, no_follow } => {
+            run_history(cli.repo, &path, !no_follow, cli.json, cli.verbose)
         }
         Commands::InternalIndexWorker { full, handshake } => {
             run_internal_worker(cli.repo, full, &handshake)
@@ -97,6 +100,26 @@ fn run_status(repo_flag: Option<PathBuf>, json: bool, verbose: bool) -> ExitCode
     handle_core_result(repo_status(&target), json, |status| {
         output::write_status_success(&status, json, verbose)
     })
+}
+
+fn run_history(
+    repo_flag: Option<PathBuf>,
+    file_path: &str,
+    follow_renames: bool,
+    json: bool,
+    verbose: bool,
+) -> ExitCode {
+    let target = repo_flag.unwrap_or_else(|| PathBuf::from("."));
+    handle_core_result(
+        file_history(&target, file_path, follow_renames),
+        json,
+        |result| {
+            if result.is_stale {
+                output::write_stale_warning();
+            }
+            output::write_history_success(&result, json, verbose)
+        },
+    )
 }
 
 fn run_index(
