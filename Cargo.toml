@@ -1,0 +1,27 @@
+[workspace]
+members = [
+    "crates/gittracer-core",
+    "crates/gittracer-cli",
+]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.82"
+license = "MIT"
+authors = ["gitTracer Contributors"]
+
+[workspace.dependencies]
+clap = { version = "4.5", features = ["derive"] }
+dirs = "6.0"
+git2 = { version = "0.21", default-features = false, features = ["vendored-libgit2"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+tempfile = "3.14"
+thiserror = "2.0"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"

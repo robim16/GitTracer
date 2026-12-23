@@ -1,0 +1,201 @@
+use std::io;
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use thiserror::Error;
+
+use crate::version::CORE_API_VERSION;
+
+/// Typed, JSON-serializable errors exposed across `gittracer-core` public and IPC boundaries.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Error)]
+#[serde(tag = "code", content = "details")]
+pub enum CoreError {
+    /// The input path is empty, missing, a broken symlink, or points to a regular file.
+    #[error("Ruta inválida '{path}': {reason}")]
+    InvalidPath { path: String, reason: String },
+
+    /// The directory exists and is accessible, but no Git repository was discovered in it or its ancestors.
+    #[error("No se encontró un repositorio Git válido en '{path}'.")]
+    RepoNotFound { path: String },
+
+    /// The discovered Git repository is bare (lacks a working tree required by gitTracer).
+    #[error("El repositorio en '{path}' es de tipo bare (sin working tree) y no está soportado.")]
+    BareRepositoryUnsupported { path: String },
+
+    /// Insufficient OS permissions to read the repository or write into the isolated app data directory.
+    #[error("Permiso denegado al ejecutar '{operation}' sobre '{path}'.")]
+    PermissionDenied { path: String, operation: String },
+
+    /// Local filesystem or serialization I/O failure.
+    #[error("Error de entrada/salida durante '{operation}': {message}")]
+    IoError { operation: String, message: String },
+
+    /// Internal `libgit2` failure wrapped without panicking.
+    #[error("Error interno de Git ({code}/{klass}): {message}")]
+    GitError {
+        code: i32,
+        klass: i32,
+        message: String,
+    },
+
+    /// The repository has not been indexed in local SQLite yet.
+    #[error(
+        "El repositorio en '{path}' aún no ha sido indexado. Ejecuta 'gittracer index' primero."
+    )]
+    NotIndexed { path: String },
+
+    /// Incremental indexing was requested on a stale index whose history diverged or lost objects.
+    #[error("El índice del repositorio '{repo_id}' está desactualizado (stale): {reason}. Ejecuta una reindexación completa con '--full'.")]
+    StaleIndexRequiresFull { repo_id: String, reason: String },
+
+    /// Another indexing job is already running for the same repository.
+    #[error(
+        "Ya existe un trabajo de indexación activo ('{job_id}') para el repositorio '{repo_id}'."
+    )]
+    IndexJobInProgress { repo_id: String, job_id: String },
+
+    /// The requested index job identifier was not found in `index_jobs`.
+    #[error("No se encontró el trabajo de indexación '{job_id}' para el repositorio '{repo_id}'.")]
+    IndexJobNotFound { repo_id: String, job_id: String },
+
+    /// The local SQLite index database is corrupted or structurally inconsistent.
+    #[error("La base de datos del índice en '{db_path}' está dañada: {reason}. Ejecuta 'gittracer index --full' para reconstruirla.")]
+    IndexCorrupted { db_path: String, reason: String },
+
+    /// The local SQLite index database has a newer schema version than supported by this binary.
+    #[error("La base de datos del índice en '{db_path}' usa una versión de esquema futura (v{found_version}, máxima soportada v{max_supported_version}).")]
+    UnsupportedSchemaVersion {
+        db_path: String,
+        found_version: u32,
+        max_supported_version: u32,
+    },
+
+    /// The requested normalized repository path was not found in the local index or path history.
+    #[error("No se encontró la ruta '{path}' en el historial indexado del repositorio.")]
+    PathNotFound { path: String },
+
+    /// The requested commit hash was not found in the local index.
+    #[error("No se encontró el commit '{hash}' en el índice local. Ejecuta 'gittracer index' si es reciente.")]
+    CommitNotFound { hash: String },
+
+    /// The provided commit hash is empty, non-hexadecimal, out of range, or an ambiguous prefix.
+    #[error("Hash de commit inválido '{hash}': {reason}")]
+    InvalidCommitHash { hash: String, reason: String },
+}
+
+/// Machine-readable JSON error envelope emitted by Core IPC boundaries and CLI `--json` errors.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ErrorEnvelope {
+    pub api_version: String,
+    pub error: ErrorBody,
+}
+
+/// Structured error payload inside [`ErrorEnvelope`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ErrorBody {
+    pub code: String,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub details: Option<serde_json::Value>,
+}
+
+impl ErrorEnvelope {
+    /// Builds a structured [`ErrorEnvelope`] stamped with [`CORE_API_VERSION`].
+    #[must_use]
+    pub fn new(
+        code: impl Into<String>,
+        message: impl Into<String>,
+        details: Option<serde_json::Value>,
+    ) -> Self {
+        Self {
+            api_version: CORE_API_VERSION.to_owned(),
+            error: ErrorBody {
+                code: code.into(),
+                message: message.into(),
+                details,
+            },
+        }
+    }
+}
+
+impl CoreError {
+    /// Returns the stable English error code identifier for contracts and IPC consumers.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::InvalidPath { .. } => "InvalidPath",
+            Self::RepoNotFound { .. } => "RepoNotFound",
+            Self::BareRepositoryUnsupported { .. } => "BareRepositoryUnsupported",
+            Self::PermissionDenied { .. } => "PermissionDenied",
+            Self::IoError { .. } => "IoError",
+            Self::GitError { .. } => "GitError",
+            Self::NotIndexed { .. } => "NotIndexed",
+            Self::StaleIndexRequiresFull { .. } => "StaleIndexRequiresFull",
+            Self::IndexJobInProgress { .. } => "IndexJobInProgress",
+            Self::IndexJobNotFound { .. } => "IndexJobNotFound",
+            Self::IndexCorrupted { .. } => "IndexCorrupted",
+            Self::UnsupportedSchemaVersion { .. } => "UnsupportedSchemaVersion",
+            Self::PathNotFound { .. } => "PathNotFound",
+            Self::CommitNotFound { .. } => "CommitNotFound",
+            Self::InvalidCommitHash { .. } => "InvalidCommitHash",
+        }
+    }
+
+    /// Converts the error into an [`ErrorEnvelope`] suitable for JSON serialization.
+    #[must_use]
+    pub fn to_envelope(&self) -> ErrorEnvelope {
+        let details = match self {
+            Self::InvalidPath { path, reason } => Some(json!({ "path": path, "reason": reason })),
+            Self::RepoNotFound { path }
+            | Self::BareRepositoryUnsupported { path }
+            | Self::NotIndexed { path } => Some(json!({ "path": path })),
+            Self::PermissionDenied { path, operation } => {
+                Some(json!({ "path": path, "operation": operation }))
+            }
+            Self::IoError { operation, .. } => Some(json!({ "operation": operation })),
+            Self::GitError { code, klass, .. } => Some(json!({ "git_code": code, "klass": klass })),
+            Self::StaleIndexRequiresFull { repo_id, reason } => {
+                Some(json!({ "repo_id": repo_id, "reason": reason }))
+            }
+            Self::IndexJobInProgress { repo_id, job_id }
+            | Self::IndexJobNotFound { repo_id, job_id } => {
+                Some(json!({ "repo_id": repo_id, "job_id": job_id }))
+            }
+            Self::IndexCorrupted { db_path, reason } => {
+                Some(json!({ "db_path": db_path, "reason": reason }))
+            }
+            Self::UnsupportedSchemaVersion {
+                db_path,
+                found_version,
+                max_supported_version,
+            } => Some(json!({
+                "db_path": db_path,
+                "found_version": found_version,
+                "max_supported_version": max_supported_version
+            })),
+            Self::PathNotFound { path } => Some(json!({ "path": path })),
+            Self::CommitNotFound { hash } => Some(json!({ "hash": hash })),
+            Self::InvalidCommitHash { hash, reason } => {
+                Some(json!({ "hash": hash, "reason": reason }))
+            }
+        };
+        ErrorEnvelope::new(self.code(), self.to_string(), details)
+    }
+}
+
+/// Converts a standard I/O error into a typed [`CoreError`] without losing permission context.
+#[must_use]
+pub fn map_io_error(err: &io::Error, path: &Path, operation: &str) -> CoreError {
+    if err.kind() == io::ErrorKind::PermissionDenied {
+        CoreError::PermissionDenied {
+            path: path.to_string_lossy().into_owned(),
+            operation: operation.to_owned(),
+        }
+    } else {
+        CoreError::IoError {
+            operation: operation.to_owned(),
+            message: err.to_string(),
+        }
+    }
+}

@@ -8,6 +8,54 @@
       "source": "bundled",
       "installed_at": "2026-12-13T19:29:55.642781+00:00",
       "updated_at": "2026-12-13T19:29:55.642781+00:00"
+    },
+    "antigravity-orchestration": {
+      "name": "Plan de Orquestación (Subagent-Driven Development)",
+      "version": "1.0.0",
+      "description": "Incluye obligatoriamente el Plan de Orquestación (Subagent-Driven Development) al ejecutar speckit-plan o speckit-tasks",
+      "source": "custom",
+      "triggers": [
+        "speckit-plan",
+        "speckit-tasks"
+      ],
+      "mandatory_section": "Plan de Orquestación (Subagent-Driven Development)",
+      "required_elements": {
+        "subtasks_and_subagents": {
+          "title": "Desglose de Subtareas y Subagentes",
+          "fields": [
+            "bloque_o_tarea",
+            "subagente",
+            "objetivo_concreto",
+            "archivos_y_capas",
+            "criterios_de_salida"
+          ]
+        },
+        "dependencies_and_parallelism": {
+          "title": "Dependencias y Paralelismo",
+          "rules": [
+            "Identificar tareas ejecutables en paralelo",
+            "Identificar tareas secuenciales o bloqueantes (ej. esquema y migraciones antes de lógica o UI)"
+          ]
+        },
+        "checkpoints_and_commits": {
+          "title": "Puntos de Control y Commits",
+          "checks": [
+            "tests",
+            "build",
+            "revision_ui_y_contraste"
+          ],
+          "commit_strategy": "Commits atómicos al completar cada subtarea validada"
+        },
+        "final_consolidation": {
+          "title": "Consolidación Final",
+          "actions": [
+            "Integrar resultados de los subagentes en el orquestador",
+            "Validar el cumplimiento completo de la spec"
+          ]
+        }
+      },
+      "installed_at": "2026-12-17T15:58:00.000000-05:00",
+      "updated_at": "2026-12-17T15:58:00.000000-05:00"
     }
   }
 }

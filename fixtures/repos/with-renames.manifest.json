@@ -1,0 +1,122 @@
+{
+  "fixture": "with-renames",
+  "branch": "main",
+  "author_name": "GitTracer Fixture",
+  "author_email": "fixture@gittracer.dev",
+  "rename_chain": {
+    "paths": [
+      "src/alpha.txt",
+      "lib/beta.txt",
+      "pkg/core/gamma.txt"
+    ],
+    "expected_commit_hashes": [
+      "333ced0549226a9305726bad2d1ab77b034c4cb7",
+      "30784591da6d882fdade9de646faf4ade418974b",
+      "ffdaad59445733413e901543e3e4e75d853c6ea4",
+      "dd666eb994ed7e321712f2d0253b0ec6302d762b",
+      "ca61ca89c1ece5138b2100e915534eaa735032ff"
+    ],
+    "rename_commits": [
+      {
+        "commit_hash": "ffdaad59445733413e901543e3e4e75d853c6ea4",
+        "old_path": "src/alpha.txt",
+        "new_path": "lib/beta.txt"
+      },
+      {
+        "commit_hash": "30784591da6d882fdade9de646faf4ade418974b",
+        "old_path": "lib/beta.txt",
+        "new_path": "pkg/core/gamma.txt"
+      }
+    ]
+  },
+  "delete_recreate": {
+    "path": "ephemeral/notes.txt",
+    "first_add_commit": "ca61ca89c1ece5138b2100e915534eaa735032ff",
+    "delete_commit": "7af514755b5f5a60a15164cf9b8fbd2b6fc09392",
+    "recreate_commit": "79ef152e687a319d9015a1a0ccda1bef8d64a383"
+  },
+  "copy_case": {
+    "original_path": "orig/template.txt",
+    "copy_path": "copy/template_copy.txt",
+    "copy_commit": "adf4bd62e7c8703058f520e944afe618aa42349a"
+  },
+  "tracked_files": [
+    "copy/template_copy.txt",
+    "ephemeral/notes.txt",
+    "orig/template.txt",
+    "pkg/core/gamma.txt"
+  ],
+  "commits": [
+    {
+      "hash": "ca61ca89c1ece5138b2100e915534eaa735032ff",
+      "message": "chore: add initial files for rename lineage fixture",
+      "timestamp_utc": "2026-03-01T10:00:00Z",
+      "parents": [],
+      "is_merge": false
+    },
+    {
+      "hash": "dd666eb994ed7e321712f2d0253b0ec6302d762b",
+      "message": "feat: extend alpha before renaming",
+      "timestamp_utc": "2026-03-02T10:00:00Z",
+      "parents": [
+        "ca61ca89c1ece5138b2100e915534eaa735032ff"
+      ],
+      "is_merge": false
+    },
+    {
+      "hash": "ffdaad59445733413e901543e3e4e75d853c6ea4",
+      "message": "refactor: move src/alpha.txt to lib/beta.txt",
+      "timestamp_utc": "2026-03-03T10:00:00Z",
+      "parents": [
+        "dd666eb994ed7e321712f2d0253b0ec6302d762b"
+      ],
+      "is_merge": false
+    },
+    {
+      "hash": "30784591da6d882fdade9de646faf4ade418974b",
+      "message": "refactor: rename lib/beta.txt to pkg/core/gamma.txt with edits",
+      "timestamp_utc": "2026-03-04T10:00:00Z",
+      "parents": [
+        "ffdaad59445733413e901543e3e4e75d853c6ea4"
+      ],
+      "is_merge": false
+    },
+    {
+      "hash": "333ced0549226a9305726bad2d1ab77b034c4cb7",
+      "message": "feat: append final line to gamma",
+      "timestamp_utc": "2026-03-05T10:00:00Z",
+      "parents": [
+        "30784591da6d882fdade9de646faf4ade418974b"
+      ],
+      "is_merge": false
+    },
+    {
+      "hash": "7af514755b5f5a60a15164cf9b8fbd2b6fc09392",
+      "message": "chore: remove ephemeral notes",
+      "timestamp_utc": "2026-03-06T10:00:00Z",
+      "parents": [
+        "333ced0549226a9305726bad2d1ab77b034c4cb7"
+      ],
+      "is_merge": false
+    },
+    {
+      "hash": "79ef152e687a319d9015a1a0ccda1bef8d64a383",
+      "message": "feat: recreate ephemeral notes with new lineage",
+      "timestamp_utc": "2026-03-07T10:00:00Z",
+      "parents": [
+        "7af514755b5f5a60a15164cf9b8fbd2b6fc09392"
+      ],
+      "is_merge": false
+    },
+    {
+      "hash": "adf4bd62e7c8703058f520e944afe618aa42349a",
+      "message": "chore: copy template without removing original",
+      "timestamp_utc": "2026-03-08T10:00:00Z",
+      "parents": [
+        "79ef152e687a319d9015a1a0ccda1bef8d64a383"
+      ],
+      "is_merge": false
+    }
+  ],
+  "head": "adf4bd62e7c8703058f520e944afe618aa42349a"
+}

@@ -1,0 +1,25 @@
+[package]
+name = "gittracer-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "First-class command-line interface for gitTracer"
+
+[[bin]]
+name = "gittracer"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+clap.workspace = true
+gittracer-core = { path = "../gittracer-core" }
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+git2.workspace = true
+tempfile.workspace = true
