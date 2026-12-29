@@ -1,3 +1,4 @@
+pub mod diff_summary;
 pub mod walker;
 
 use std::collections::HashMap;
@@ -14,10 +15,10 @@ use crate::data_dir::{
     upsert_workspace_meta,
 };
 use crate::db::{
-    ensure_repository_row, finalize_index_job_success, finish_job_failed, get_job_by_id,
-    insert_job_running, open_read_only_if_exists, open_read_write_and_migrate, read_db_summary,
-    recover_orphaned_running_jobs, replace_full_index_and_complete, update_job_progress,
-    upsert_commit_chunk, CommitWriteRecord, FinalizeIndexJobParams,
+    ensure_repository_row, finish_job_failed, get_job_by_id, insert_job_running,
+    mark_job_completed, open_read_only_if_exists, open_read_write_and_migrate, read_db_summary,
+    recover_orphaned_running_jobs, replace_full_index_keep_running, set_last_indexed_commit,
+    update_job_progress, upsert_commit_chunk, CommitWriteRecord, FinalizeIndexJobParams,
 };
 use crate::error::CoreError;
 use crate::model::{
@@ -27,6 +28,7 @@ use crate::model::{
 use crate::normalize::host_path_to_string;
 use crate::repo::{discover_non_bare_repo, map_git_error, read_head_state, DiscoveredRepo};
 use crate::time_utc::now_utc_iso8601;
+use crate::vector::{run_embedding_pipeline, EmbeddingConfig};
 use crate::version::CORE_API_VERSION;
 
 use self::walker::{collect_walk_oids, evaluate_index_ancestry, extract_commit_record};
@@ -241,8 +243,8 @@ fn run_background_index_job(
                 }
             }
 
-            let finished_at = now_utc_iso8601();
-            replace_full_index_and_complete(
+            let interim_at = now_utc_iso8601();
+            replace_full_index_keep_running(
                 &mut conn,
                 &FinalizeIndexJobParams {
                     repo_id,
@@ -252,7 +254,7 @@ fn run_background_index_job(
                     target_head_commit: head_hash.as_deref(),
                     processed_commits: processed,
                     total_commits: total,
-                    finished_at_utc: &finished_at,
+                    finished_at_utc: &interim_at,
                 },
                 &all_records,
             )?;
@@ -274,21 +276,21 @@ fn run_background_index_job(
                 chunk.clear();
             }
 
-            let finished_at = now_utc_iso8601();
-            finalize_index_job_success(
-                &mut conn,
-                &FinalizeIndexJobParams {
-                    repo_id,
-                    job_id,
-                    mode,
-                    valid_hashes_in_full: None,
-                    target_head_commit: head_hash.as_deref(),
-                    processed_commits: processed,
-                    total_commits: total,
-                    finished_at_utc: &finished_at,
-                },
-            )?;
+            set_last_indexed_commit(&conn, repo_id, head_hash.as_deref())?;
         }
+
+        // Phase 2 (resilient): run embedding generation BEFORE marking the job `completed`
+        // so callers waiting on the job observe consistent vectors with zero race condition.
+        // Failures (unconfigured external provider, quota/network, or vector space mismatch) leave
+        // the committed relational history intact and pending embeddings for a subsequent run.
+        if let Ok(cfg) = EmbeddingConfig::from_env() {
+            if let Some(provider) = cfg.build_provider() {
+                let _ = run_embedding_pipeline(&mut conn, repo_id, provider.as_ref(), false);
+            }
+        }
+
+        let finished_at = now_utc_iso8601();
+        mark_job_completed(&conn, job_id, processed, total, &finished_at)?;
 
         Ok(())
     })();
