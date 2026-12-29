@@ -7,7 +7,7 @@ use crate::normalize::host_path_to_string;
 use crate::time_utc::now_utc_iso8601;
 
 /// Highest SQLite schema version supported by this build of `gittracer-core`.
-pub const CURRENT_SCHEMA_VERSION: u32 = 3;
+pub const CURRENT_SCHEMA_VERSION: u32 = 4;
 
 const MIGRATION_V1_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -148,6 +148,49 @@ WHERE EXISTS (SELECT 1 FROM commits c WHERE c.hash = f.first_seen_commit);
 UPDATE repositories SET index_version = 3;
 "#;
 
+const MIGRATION_V4_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS vector_index_meta (
+    repo_id TEXT PRIMARY KEY REFERENCES repositories(id) ON DELETE CASCADE,
+    provider_id TEXT NOT NULL,
+    model TEXT NOT NULL,
+    dims INTEGER NOT NULL CHECK (dims > 0),
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS embeddings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    repo_id TEXT NOT NULL REFERENCES repositories(id) ON DELETE CASCADE,
+    object_type TEXT NOT NULL CHECK (object_type IN ('commit_message', 'diff_summary', 'module_blob')),
+    object_key TEXT NOT NULL,
+    content_hash TEXT NOT NULL,
+    provider_id TEXT NOT NULL,
+    model TEXT NOT NULL,
+    dims INTEGER NOT NULL CHECK (dims > 0),
+    vector_blob BLOB NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE (repo_id, object_type, object_key, provider_id, model)
+);
+
+CREATE INDEX IF NOT EXISTS idx_embeddings_repo_type
+    ON embeddings(repo_id, object_type);
+
+CREATE INDEX IF NOT EXISTS idx_embeddings_content_hash
+    ON embeddings(content_hash, provider_id, model, dims);
+
+CREATE TABLE IF NOT EXISTS embedding_cache (
+    repo_id TEXT NOT NULL REFERENCES repositories(id) ON DELETE CASCADE,
+    content_hash TEXT NOT NULL,
+    provider_id TEXT NOT NULL,
+    model TEXT NOT NULL,
+    dims INTEGER NOT NULL CHECK (dims > 0),
+    vector_blob BLOB NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (repo_id, content_hash, provider_id, model, dims)
+);
+
+UPDATE repositories SET index_version = 4;
+"#;
+
 /// Validates structural integrity (`PRAGMA quick_check(1)` without running `VACUUM` or `ANALYZE`)
 /// and returns the detected schema version (`0` for a brand-new empty SQLite database).
 pub fn inspect_schema_version(conn: &Connection, db_path: &Path) -> Result<u32, CoreError> {
@@ -286,6 +329,7 @@ fn apply_single_migration(
         1 => ("001_initial_core_tables", MIGRATION_V1_SQL, false),
         2 => ("002_index_jobs_and_indexes", MIGRATION_V2_SQL, false),
         3 => ("003_file_lineage_and_renames", MIGRATION_V3_SQL, true),
+        4 => ("004_embeddings_and_vector_cache", MIGRATION_V4_SQL, false),
         _ => {
             return Err(CoreError::UnsupportedSchemaVersion {
                 db_path: db_display.to_owned(),
@@ -357,7 +401,20 @@ fn verify_required_tables(
     db_display: &str,
     version: u32,
 ) -> Result<(), CoreError> {
-    let required: &[&str] = if version >= 3 {
+    let required: &[&str] = if version >= 4 {
+        &[
+            "schema_migrations",
+            "repositories",
+            "commits",
+            "files",
+            "commit_files",
+            "index_jobs",
+            "file_path_history",
+            "vector_index_meta",
+            "embeddings",
+            "embedding_cache",
+        ]
+    } else if version >= 3 {
         &[
             "schema_migrations",
             "repositories",

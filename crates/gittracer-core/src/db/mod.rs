@@ -1,5 +1,6 @@
 pub mod migrations;
 pub mod queries;
+pub mod vector_repo;
 
 use std::collections::HashSet;
 use std::fs;
@@ -36,6 +37,7 @@ pub struct CommitFileWriteRecord {
     pub path: String,
     pub old_path: Option<String>,
     pub change_type: &'static str,
+    pub diff_summary: Option<String>,
 }
 
 /// Summary read in strictly read-only mode from `index.db`.
@@ -471,12 +473,31 @@ pub fn finalize_index_job_success(
 }
 
 /// Atomically replaces the repository's indexed commits, files, path intervals, and commit-file
-/// entries in a single IMMEDIATE transaction, advancing `last_indexed_commit` and marking the job
-/// `completed`. If anything fails, the previous index state remains untouched.
+/// entries in a single IMMEDIATE transaction and advances `last_indexed_commit`.
+/// When `mark_completed` is `false`, `index_jobs.status` stays `running` so a subsequent resilient
+/// embedding phase can finish before the job is marked `completed`.
 pub fn replace_full_index_and_complete(
     conn: &mut Connection,
     params: &FinalizeIndexJobParams<'_>,
     commits: &[CommitWriteRecord],
+) -> Result<(), CoreError> {
+    replace_full_index_with_status(conn, params, commits, true)
+}
+
+/// Replaces the relational index atomically while leaving the job `running` until post-phases finish.
+pub fn replace_full_index_keep_running(
+    conn: &mut Connection,
+    params: &FinalizeIndexJobParams<'_>,
+    commits: &[CommitWriteRecord],
+) -> Result<(), CoreError> {
+    replace_full_index_with_status(conn, params, commits, false)
+}
+
+fn replace_full_index_with_status(
+    conn: &mut Connection,
+    params: &FinalizeIndexJobParams<'_>,
+    commits: &[CommitWriteRecord],
+    mark_completed: bool,
 ) -> Result<(), CoreError> {
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -526,7 +547,67 @@ pub fn replace_full_index_and_complete(
         message: err.to_string(),
     })?;
 
-    tx.execute(
+    if mark_completed {
+        tx.execute(
+            r#"
+            UPDATE index_jobs
+            SET status = 'completed',
+                processed_commits = ?2,
+                total_commits = ?3,
+                progress = 1.0,
+                error = NULL,
+                finished_at = ?4
+            WHERE job_id = ?1;
+            "#,
+            rusqlite::params![
+                params.job_id,
+                i64::try_from(params.processed_commits).unwrap_or(i64::MAX),
+                i64::try_from(params.total_commits).unwrap_or(i64::MAX),
+                params.finished_at_utc,
+            ],
+        )
+        .map_err(|err| CoreError::IoError {
+            operation: "complete_index_job".to_owned(),
+            message: err.to_string(),
+        })?;
+    } else {
+        tx.execute(
+            r#"
+            UPDATE index_jobs
+            SET processed_commits = ?2,
+                total_commits = ?3,
+                progress = 0.9
+            WHERE job_id = ?1;
+            "#,
+            rusqlite::params![
+                params.job_id,
+                i64::try_from(params.processed_commits).unwrap_or(i64::MAX),
+                i64::try_from(params.total_commits).unwrap_or(i64::MAX),
+            ],
+        )
+        .map_err(|err| CoreError::IoError {
+            operation: "update_index_job_before_vectors".to_owned(),
+            message: err.to_string(),
+        })?;
+    }
+
+    tx.commit().map_err(|err| CoreError::IoError {
+        operation: "commit_replace_full_index".to_owned(),
+        message: err.to_string(),
+    })?;
+
+    Ok(())
+}
+
+/// Marks a running index job as `completed` after post-relational phases (e.g. embeddings) finish.
+pub fn mark_job_completed(
+    conn: &Connection,
+    job_id: &str,
+    processed_commits: u64,
+    total_commits: u64,
+    finished_at_utc: &str,
+) -> Result<(), CoreError> {
+    conn.execute(
         r#"
         UPDATE index_jobs
         SET status = 'completed',
@@ -538,22 +619,33 @@ pub fn replace_full_index_and_complete(
         WHERE job_id = ?1;
         "#,
         rusqlite::params![
-            params.job_id,
-            i64::try_from(params.processed_commits).unwrap_or(i64::MAX),
-            i64::try_from(params.total_commits).unwrap_or(i64::MAX),
-            params.finished_at_utc,
+            job_id,
+            i64::try_from(processed_commits).unwrap_or(i64::MAX),
+            i64::try_from(total_commits).unwrap_or(i64::MAX),
+            finished_at_utc,
         ],
     )
     .map_err(|err| CoreError::IoError {
-        operation: "complete_index_job".to_owned(),
+        operation: "mark_job_completed".to_owned(),
         message: err.to_string(),
     })?;
+    Ok(())
+}
 
-    tx.commit().map_err(|err| CoreError::IoError {
-        operation: "commit_replace_full_index".to_owned(),
+/// Advances `repositories.last_indexed_commit` without changing `index_jobs.status`.
+pub fn set_last_indexed_commit(
+    conn: &Connection,
+    repo_id: &str,
+    target_head_commit: Option<&str>,
+) -> Result<(), CoreError> {
+    conn.execute(
+        "UPDATE repositories SET last_indexed_commit = ?2 WHERE id = ?1;",
+        rusqlite::params![repo_id, target_head_commit],
+    )
+    .map_err(|err| CoreError::IoError {
+        operation: "set_last_indexed_commit".to_owned(),
         message: err.to_string(),
     })?;
-
     Ok(())
 }
 
@@ -690,11 +782,12 @@ fn upsert_commits_in_tx(
             r#"
             INSERT INTO commit_files (
                 commit_hash, file_id, path_at_commit, old_path_at_commit, change_type, diff_summary
-            ) VALUES (?1, ?2, ?3, ?4, ?5, NULL)
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
             ON CONFLICT(commit_hash, path_at_commit) DO UPDATE SET
                 file_id = excluded.file_id,
                 old_path_at_commit = excluded.old_path_at_commit,
-                change_type = excluded.change_type;
+                change_type = excluded.change_type,
+                diff_summary = excluded.diff_summary;
             "#,
         )
         .map_err(|err| CoreError::IoError {
@@ -965,7 +1058,8 @@ fn upsert_commits_in_tx(
                     final_file_id,
                     file.path,
                     old_path_col,
-                    file.change_type
+                    file.change_type,
+                    file.diff_summary
                 ])
                 .map_err(|err| CoreError::IoError {
                     operation: "execute_upsert_commit_file".to_owned(),
