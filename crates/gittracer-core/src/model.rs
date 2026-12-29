@@ -275,3 +275,97 @@ pub struct CommitSummary {
     pub stale_reason: Option<StaleReason>,
     pub files: Vec<CommitFileSummary>,
 }
+
+/// Type of indexed object represented in the `embeddings` table (`data-model.md`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EmbeddingObjectType {
+    CommitMessage,
+    DiffSummary,
+    ModuleBlob,
+}
+
+impl EmbeddingObjectType {
+    /// Stable SQL/string identifier for `embeddings.object_type`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::CommitMessage => "commit_message",
+            Self::DiffSummary => "diff_summary",
+            Self::ModuleBlob => "module_blob",
+        }
+    }
+
+    /// Parses a persisted SQL identifier into an [`EmbeddingObjectType`].
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "commit_message" => Some(Self::CommitMessage),
+            "diff_summary" => Some(Self::DiffSummary),
+            "module_blob" => Some(Self::ModuleBlob),
+            _ => None,
+        }
+    }
+}
+
+/// Active vector space metadata stored in `vector_index_meta` (`data-model.md`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VectorIndexMeta {
+    pub repo_id: String,
+    pub provider_id: String,
+    pub model: String,
+    pub dims: usize,
+    pub updated_at: String,
+}
+
+/// Single validated embedding payload ready for idempotent persistence into `VectorStore`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VectorRecord {
+    pub object_type: EmbeddingObjectType,
+    pub object_key: String,
+    pub content_hash: String,
+    pub vector: Vec<f32>,
+}
+
+/// Nearest-neighbor match returned by [`crate::vector::VectorStore::search`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VectorSearchHit {
+    pub object_type: EmbeddingObjectType,
+    pub object_key: String,
+    pub score: f32,
+}
+
+/// Summary metrics emitted after an embedding indexing run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EmbeddingStats {
+    pub embedded_count: u64,
+    pub cached_count: u64,
+    pub pending_count: u64,
+    pub skipped_empty_count: u64,
+    pub provider_id: String,
+    pub model: String,
+    pub dims: usize,
+}
+
+/// Read-only status snapshot of the local vector index for a repository.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VectorIndexStatus {
+    pub api_version: String,
+    pub repo_id: String,
+    pub db_exists: bool,
+    pub schema_version: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub meta: Option<VectorIndexMeta>,
+    pub embeddings_count: u64,
+    pub cache_entries_count: u64,
+    pub pending_embeddings_count: u64,
+    pub checked_at_utc: String,
+}
+
+/// Truncation budgets enforced when extracting `commit_files.diff_summary`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiffSummaryLimits {
+    pub max_bytes_per_file: usize,
+    pub max_lines_per_file: usize,
+    pub max_bytes_per_commit: usize,
+}
