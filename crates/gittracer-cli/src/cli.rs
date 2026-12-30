@@ -59,6 +59,27 @@ pub enum Commands {
         #[arg(long = "no-follow")]
         no_follow: bool,
     },
+    /// Ejecuta una consulta causal híbrida basada en evidencia verificable del índice local
+    Explain {
+        /// Pregunta o consulta en lenguaje natural
+        #[arg(value_name = "QUERY")]
+        query: String,
+        /// Filtra por ruta relativa al repositorio (sigue renames por defecto vía file_id)
+        #[arg(long = "path", value_name = "PATH")]
+        path: Option<String>,
+        /// Filtra por nombre o correo de autor (insensible a mayúsculas)
+        #[arg(long = "author", value_name = "AUTHOR")]
+        author: Option<String>,
+        /// Fecha/hora inicial inclusiva en UTC o con zona explícita (ISO-8601)
+        #[arg(long = "from", value_name = "ISO_UTC")]
+        from: Option<String>,
+        /// Fecha/hora final inclusiva en UTC o con zona explícita (ISO-8601)
+        #[arg(long = "to", value_name = "ISO_UTC")]
+        to: Option<String>,
+        /// Cantidad máxima de evidencias a mostrar (1..=50, por defecto 10)
+        #[arg(long = "limit", value_name = "N")]
+        limit: Option<usize>,
+    },
     /// Internal detached worker used by `gittracer index --no-wait`
     #[command(name = "__index-worker", hide = true)]
     InternalIndexWorker {
