@@ -2,8 +2,9 @@ use std::env;
 use std::io::{self, IsTerminal, Write};
 
 use gittracer_core::{
-    ChangeType, CoreError, ErrorEnvelope, FileHistoryResult, IndexJobHandle, IndexJobInfo,
-    IndexMode, IndexState, IndexStatus, RepoHandle, RepoStatus, WorktreeEntryKind,
+    ChangeType, ConfidenceLevel, CoreError, ErrorEnvelope, EvidenceSource, FileHistoryResult,
+    IndexJobHandle, IndexJobInfo, IndexMode, IndexState, IndexStatus, RepoHandle, RepoStatus,
+    RetrievalIndexState, RetrievalResult, RetrievalStatus, WorktreeEntryKind,
 };
 use serde::Serialize;
 
@@ -439,6 +440,120 @@ fn change_type_badge(change_type: ChangeType, color: bool) -> String {
         ChangeType::Del => style("[del]   ", "31", color),
         ChangeType::Rename => style("[rename]", "1;35", color),
     }
+}
+
+/// Renders the result of `gittracer explain <query>` to `stdout`.
+pub fn write_explain_success(
+    result: &RetrievalResult,
+    json: bool,
+    verbose: bool,
+) -> io::Result<()> {
+    let mut stdout = io::stdout().lock();
+    if json {
+        let serialized = serde_json::to_string_pretty(result).map_err(io::Error::other)?;
+        writeln!(stdout, "{serialized}")?;
+        return stdout.flush();
+    }
+
+    let color = should_use_color(stdout.is_terminal());
+    let conf_label = match result.confidence {
+        ConfidenceLevel::Low => style("baja", "33", color),
+        ConfidenceLevel::Medium => style("media", "36", color),
+        ConfidenceLevel::High => style("alta", "32", color),
+    };
+    let status_label = match result.status {
+        RetrievalStatus::Ok => "ok",
+        RetrievalStatus::NotFound => "no encontrado",
+        RetrievalStatus::IncompleteIndex => "índice incompleto",
+    };
+    let index_label = match result.index_state {
+        RetrievalIndexState::Fresh => "fresh",
+        RetrievalIndexState::Stale => "stale",
+        RetrievalIndexState::Empty => "empty",
+        RetrievalIndexState::NoVectors => "no_vectors",
+    };
+
+    writeln!(
+        stdout,
+        "Confianza: {conf_label} | Estado: {status_label} | Índice: {index_label}"
+    )?;
+
+    if result.items.is_empty() {
+        writeln!(stdout, "{}", result.message)?;
+        if verbose {
+            write_explain_verbose_footer(&mut stdout, result)?;
+        }
+        return stdout.flush();
+    }
+
+    writeln!(stdout)?;
+    for (idx, item) in result.items.iter().enumerate() {
+        let short_hash: String = item.commit_hash.chars().take(7).collect();
+        let source_label = match item.source {
+            EvidenceSource::Vector => "vector",
+            EvidenceSource::Structure => "structure",
+            EvidenceSource::Hybrid => "hybrid",
+        };
+        let path_part = match item.path_at_commit.as_deref() {
+            Some(path) => format!(" | ruta: {path}"),
+            None => String::new(),
+        };
+        writeln!(
+            stdout,
+            "{}. [{}] {}  {} ({}){path_part} | score: {:.3} ({source_label})",
+            idx + 1,
+            short_hash,
+            item.commit_time,
+            item.author_name,
+            item.author_email,
+            item.score
+        )?;
+        for line in item.fragment.lines() {
+            writeln!(stdout, "   {line}")?;
+        }
+        if verbose {
+            writeln!(
+                stdout,
+                "   scores parciales: vector={:.3}, structural={:.3}, lineage={:.3}, temporal={:.3}",
+                item.partial_scores.vector,
+                item.partial_scores.structural,
+                item.partial_scores.lineage,
+                item.partial_scores.temporal
+            )?;
+            if let Some(ref fid) = item.file_id {
+                writeln!(stdout, "   file_id: {fid}")?;
+            }
+        }
+    }
+
+    if verbose {
+        write_explain_verbose_footer(&mut stdout, result)?;
+    }
+
+    stdout.flush()
+}
+
+fn write_explain_verbose_footer(
+    stdout: &mut impl Write,
+    result: &RetrievalResult,
+) -> io::Result<()> {
+    writeln!(stdout)?;
+    writeln!(stdout, "Diagnóstico técnico:")?;
+    writeln!(stdout, "  CORE_API_VERSION: {}", result.api_version)?;
+    writeln!(stdout, "  Repositorio ID:   {}", result.repo_id)?;
+    writeln!(stdout, "  Candidatos:       {}", result.total_candidates)?;
+    writeln!(
+        stdout,
+        "  Pesos aplicados:  vector={:.3}, structural={:.3}, lineage={:.3}, temporal={:.3}",
+        result.weights_used.vector,
+        result.weights_used.structural,
+        result.weights_used.lineage,
+        result.weights_used.temporal
+    )?;
+    if let Some(reason) = result.stale_reason {
+        writeln!(stdout, "  Motivo stale:     {reason:?}")?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -22,19 +22,26 @@ pub const fn exit_code_for_core_error(err: &CoreError) -> i32 {
     match err {
         CoreError::InvalidPath { .. }
         | CoreError::InvalidCommitHash { .. }
+        | CoreError::InvalidQuery { .. }
+        | CoreError::InvalidDateRange { .. }
         | CoreError::StaleIndexRequiresFull { .. }
-        | CoreError::IndexJobInProgress { .. } => EXIT_USAGE_OR_VALIDATION,
+        | CoreError::IndexJobInProgress { .. }
+        | CoreError::EmbeddingProviderNotConfigured { .. }
+        | CoreError::EmbeddingDimensionMismatch { .. } => EXIT_USAGE_OR_VALIDATION,
         CoreError::RepoNotFound { .. }
         | CoreError::BareRepositoryUnsupported { .. }
         | CoreError::NotIndexed { .. }
         | CoreError::PathNotFound { .. }
         | CoreError::CommitNotFound { .. }
-        | CoreError::IndexJobNotFound { .. } => EXIT_NOT_FOUND_OR_UNSUPPORTED,
+        | CoreError::IndexJobNotFound { .. }
+        | CoreError::VectorIndexIncompatible(..) => EXIT_NOT_FOUND_OR_UNSUPPORTED,
         CoreError::PermissionDenied { .. }
         | CoreError::IoError { .. }
         | CoreError::GitError { .. }
         | CoreError::IndexCorrupted { .. }
-        | CoreError::UnsupportedSchemaVersion { .. } => EXIT_INTERNAL_CORE_OR_IO,
+        | CoreError::UnsupportedSchemaVersion { .. }
+        | CoreError::EmbeddingProviderError { .. }
+        | CoreError::VectorStoreError { .. } => EXIT_INTERNAL_CORE_OR_IO,
     }
 }
 
@@ -102,6 +109,63 @@ mod tests {
                 reason: "r".into()
             }),
             EXIT_USAGE_OR_VALIDATION
+        );
+        assert_eq!(
+            exit_code_for_core_error(&CoreError::EmbeddingProviderNotConfigured {
+                provider: "ext".into(),
+                missing_vars: vec!["API_KEY".into()],
+            }),
+            EXIT_USAGE_OR_VALIDATION
+        );
+        assert_eq!(
+            exit_code_for_core_error(&CoreError::EmbeddingDimensionMismatch {
+                expected_dims: 64,
+                actual_dims: 32,
+            }),
+            EXIT_USAGE_OR_VALIDATION
+        );
+        assert_eq!(
+            exit_code_for_core_error(&CoreError::VectorIndexIncompatible(Box::new(
+                gittracer_core::VectorIndexMismatch {
+                    repo_id: "r".into(),
+                    stored_provider: "a".into(),
+                    stored_model: "m1".into(),
+                    stored_dims: 64,
+                    requested_provider: "b".into(),
+                    requested_model: "m2".into(),
+                    requested_dims: 128,
+                }
+            ))),
+            EXIT_NOT_FOUND_OR_UNSUPPORTED
+        );
+        assert_eq!(
+            exit_code_for_core_error(&CoreError::InvalidQuery {
+                reason: "vacía".into()
+            }),
+            EXIT_USAGE_OR_VALIDATION
+        );
+        assert_eq!(
+            exit_code_for_core_error(&CoreError::InvalidDateRange {
+                from: Some("2026-12-31".into()),
+                to: Some("2026-01-01".into()),
+                reason: "invertido".into()
+            }),
+            EXIT_USAGE_OR_VALIDATION
+        );
+        assert_eq!(
+            exit_code_for_core_error(&CoreError::EmbeddingProviderError {
+                provider: "ext".into(),
+                message: "timeout".into(),
+                retryable: true,
+            }),
+            EXIT_INTERNAL_CORE_OR_IO
+        );
+        assert_eq!(
+            exit_code_for_core_error(&CoreError::VectorStoreError {
+                operation: "search".into(),
+                message: "err".into(),
+            }),
+            EXIT_INTERNAL_CORE_OR_IO
         );
     }
 }

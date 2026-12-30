@@ -7,6 +7,18 @@ use thiserror::Error;
 
 use crate::version::CORE_API_VERSION;
 
+/// Detailed vector space mismatch metadata boxed to keep [`CoreError`] small on the stack.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VectorIndexMismatch {
+    pub repo_id: String,
+    pub stored_provider: String,
+    pub stored_model: String,
+    pub stored_dims: usize,
+    pub requested_provider: String,
+    pub requested_model: String,
+    pub requested_dims: usize,
+}
+
 /// Typed, JSON-serializable errors exposed across `gittracer-core` public and IPC boundaries.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Error)]
 #[serde(tag = "code", content = "details")]
@@ -82,6 +94,48 @@ pub enum CoreError {
     /// The provided commit hash is empty, non-hexadecimal, out of range, or an ambiguous prefix.
     #[error("Hash de commit inválido '{hash}': {reason}")]
     InvalidCommitHash { hash: String, reason: String },
+
+    /// An external embedding provider was requested without the required configuration or credentials.
+    #[error("El proveedor de embeddings '{provider}' no está configurado. Faltan variables: {}.", missing_vars.join(", "))]
+    EmbeddingProviderNotConfigured {
+        provider: String,
+        missing_vars: Vec<String>,
+    },
+
+    /// The vector length returned by a provider or passed to a query does not match expected dimensions.
+    #[error("Incompatibilidad de dimensiones de embedding: se esperaban {expected_dims}, se recibieron {actual_dims}.")]
+    EmbeddingDimensionMismatch {
+        expected_dims: usize,
+        actual_dims: usize,
+    },
+
+    /// The embedding provider failed (network, quota, malformed output, or non-finite values).
+    #[error("Error del proveedor de embeddings '{provider}': {message}")]
+    EmbeddingProviderError {
+        provider: String,
+        message: String,
+        retryable: bool,
+    },
+
+    /// Failure initializing, reading, writing, or deleting from the local vector store.
+    #[error("Error en el store vectorial durante '{operation}': {message}")]
+    VectorStoreError { operation: String, message: String },
+
+    /// Existing persisted vectors were created with a different provider, model, or dimensionality.
+    #[error("El índice vectorial del repositorio '{}' es incompatible (actual: {}/{}/{}d, solicitado: {}/{}/{}d). Ejecuta una reconstrucción vectorial.", .0.repo_id, .0.stored_provider, .0.stored_model, .0.stored_dims, .0.requested_provider, .0.requested_model, .0.requested_dims)]
+    VectorIndexIncompatible(Box<VectorIndexMismatch>),
+
+    /// The natural-language retrieval query or pagination limit is invalid.
+    #[error("Consulta inválida: {reason}")]
+    InvalidQuery { reason: String },
+
+    /// A UTC date bound is malformed or the date range is inverted (`from > to`).
+    #[error("Rango de fechas inválido: {reason}")]
+    InvalidDateRange {
+        from: Option<String>,
+        to: Option<String>,
+        reason: String,
+    },
 }
 
 /// Machine-readable JSON error envelope emitted by Core IPC boundaries and CLI `--json` errors.
@@ -139,6 +193,13 @@ impl CoreError {
             Self::PathNotFound { .. } => "PathNotFound",
             Self::CommitNotFound { .. } => "CommitNotFound",
             Self::InvalidCommitHash { .. } => "InvalidCommitHash",
+            Self::EmbeddingProviderNotConfigured { .. } => "EmbeddingProviderNotConfigured",
+            Self::EmbeddingDimensionMismatch { .. } => "EmbeddingDimensionMismatch",
+            Self::EmbeddingProviderError { .. } => "EmbeddingProviderError",
+            Self::VectorStoreError { .. } => "VectorStoreError",
+            Self::VectorIndexIncompatible(..) => "VectorIndexIncompatible",
+            Self::InvalidQuery { .. } => "InvalidQuery",
+            Self::InvalidDateRange { .. } => "InvalidDateRange",
         }
     }
 
@@ -179,6 +240,35 @@ impl CoreError {
             Self::InvalidCommitHash { hash, reason } => {
                 Some(json!({ "hash": hash, "reason": reason }))
             }
+            Self::EmbeddingProviderNotConfigured {
+                provider,
+                missing_vars,
+            } => Some(json!({ "provider": provider, "missing_vars": missing_vars })),
+            Self::EmbeddingDimensionMismatch {
+                expected_dims,
+                actual_dims,
+            } => Some(json!({ "expected_dims": expected_dims, "actual_dims": actual_dims })),
+            Self::EmbeddingProviderError {
+                provider,
+                message,
+                retryable,
+            } => Some(json!({ "provider": provider, "message": message, "retryable": retryable })),
+            Self::VectorStoreError { operation, .. } => Some(json!({ "operation": operation })),
+            Self::VectorIndexIncompatible(mismatch) => Some(json!({
+                "repo_id": mismatch.repo_id,
+                "stored_provider": mismatch.stored_provider,
+                "stored_model": mismatch.stored_model,
+                "stored_dims": mismatch.stored_dims,
+                "requested_provider": mismatch.requested_provider,
+                "requested_model": mismatch.requested_model,
+                "requested_dims": mismatch.requested_dims
+            })),
+            Self::InvalidQuery { reason } => Some(json!({ "reason": reason })),
+            Self::InvalidDateRange { from, to, reason } => Some(json!({
+                "from": from,
+                "to": to,
+                "reason": reason
+            })),
         };
         ErrorEnvelope::new(self.code(), self.to_string(), details)
     }

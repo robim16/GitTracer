@@ -5,7 +5,8 @@ use git2::{Commit, Delta, DiffFindOptions, DiffOptions, ErrorCode, Oid, Reposito
 
 use crate::db::{CommitFileWriteRecord, CommitWriteRecord};
 use crate::error::CoreError;
-use crate::model::{IndexState, StaleReason};
+use crate::indexer::diff_summary::{extract_delta_diff_summary, DeltaSummaryRequest};
+use crate::model::{DiffSummaryLimits, IndexState, StaleReason};
 use crate::normalize::normalize_repo_relative_path;
 use crate::repo::map_git_error;
 use crate::time_utc::format_unix_seconds_utc;
@@ -236,8 +237,10 @@ fn extract_commit_files(
             .map_err(|err| map_git_error(&err, git_dir, "find_similar_renames"))?;
     }
 
+    let limits = DiffSummaryLimits::mvp_defaults();
+    let mut remaining_commit_bytes = limits.max_bytes_per_commit;
     let mut by_path: BTreeMap<String, CommitFileWriteRecord> = BTreeMap::new();
-    for delta in diff.deltas() {
+    for (delta_index, delta) in diff.deltas().enumerate() {
         let status = delta.status();
         let change_type = match status {
             Delta::Added | Delta::Copied => "add",
@@ -283,12 +286,32 @@ fn extract_commit_files(
             None
         };
 
+        let (summary, consumed) = extract_delta_diff_summary(
+            &diff,
+            &DeltaSummaryRequest {
+                delta_index,
+                delta: &delta,
+                change_type,
+                path: &normalized_path,
+                old_path: old_path.as_deref(),
+                remaining_commit_bytes,
+                limits,
+            },
+        );
+        remaining_commit_bytes = remaining_commit_bytes.saturating_sub(consumed);
+        let diff_summary = if summary.is_empty() {
+            None
+        } else {
+            Some(summary)
+        };
+
         by_path.insert(
             normalized_path.clone(),
             CommitFileWriteRecord {
                 path: normalized_path,
                 old_path,
                 change_type,
+                diff_summary,
             },
         );
     }

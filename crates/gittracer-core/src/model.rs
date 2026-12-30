@@ -275,3 +275,299 @@ pub struct CommitSummary {
     pub stale_reason: Option<StaleReason>,
     pub files: Vec<CommitFileSummary>,
 }
+
+/// Type of indexed object represented in the `embeddings` table (`data-model.md`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EmbeddingObjectType {
+    CommitMessage,
+    DiffSummary,
+    ModuleBlob,
+}
+
+impl EmbeddingObjectType {
+    /// Stable SQL/string identifier for `embeddings.object_type`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::CommitMessage => "commit_message",
+            Self::DiffSummary => "diff_summary",
+            Self::ModuleBlob => "module_blob",
+        }
+    }
+
+    /// Parses a persisted SQL identifier into an [`EmbeddingObjectType`].
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "commit_message" => Some(Self::CommitMessage),
+            "diff_summary" => Some(Self::DiffSummary),
+            "module_blob" => Some(Self::ModuleBlob),
+            _ => None,
+        }
+    }
+}
+
+/// Active vector space metadata stored in `vector_index_meta` (`data-model.md`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VectorIndexMeta {
+    pub repo_id: String,
+    pub provider_id: String,
+    pub model: String,
+    pub dims: usize,
+    pub updated_at: String,
+}
+
+/// Single validated embedding payload ready for idempotent persistence into `VectorStore`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VectorRecord {
+    pub object_type: EmbeddingObjectType,
+    pub object_key: String,
+    pub content_hash: String,
+    pub vector: Vec<f32>,
+}
+
+/// Nearest-neighbor match returned by [`crate::vector::VectorStore::search`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VectorSearchHit {
+    pub object_type: EmbeddingObjectType,
+    pub object_key: String,
+    pub score: f32,
+}
+
+/// Summary metrics emitted after an embedding indexing run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EmbeddingStats {
+    pub embedded_count: u64,
+    pub cached_count: u64,
+    pub pending_count: u64,
+    pub skipped_empty_count: u64,
+    pub provider_id: String,
+    pub model: String,
+    pub dims: usize,
+}
+
+/// Read-only status snapshot of the local vector index for a repository.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VectorIndexStatus {
+    pub api_version: String,
+    pub repo_id: String,
+    pub db_exists: bool,
+    pub schema_version: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub meta: Option<VectorIndexMeta>,
+    pub embeddings_count: u64,
+    pub cache_entries_count: u64,
+    pub pending_embeddings_count: u64,
+    pub checked_at_utc: String,
+}
+
+/// Truncation budgets enforced when extracting `commit_files.diff_summary`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiffSummaryLimits {
+    pub max_bytes_per_file: usize,
+    pub max_lines_per_file: usize,
+    pub max_bytes_per_commit: usize,
+}
+
+/// Default result count returned when `limit` is omitted in retrieval queries (`data-model.md`).
+pub const DEFAULT_RETRIEVAL_LIMIT: usize = 10;
+
+/// Hard upper bound accepted for `limit` in retrieval queries (`data-model.md`).
+pub const MAX_RETRIEVAL_LIMIT: usize = 50;
+
+/// Maximum UTF-8 byte length accepted for `natural_language` queries (`data-model.md`).
+pub const MAX_QUERY_LEN_BYTES: usize = 1024;
+
+/// Default base weight assigned to vector similarity (`RN-01`).
+pub const DEFAULT_WEIGHT_VECTOR: f64 = 0.55;
+
+/// Default base weight assigned to structural/lexical match (`RN-01`).
+pub const DEFAULT_WEIGHT_STRUCTURAL: f64 = 0.25;
+
+/// Default base weight assigned to `file_id` lineage match (`RN-01`).
+pub const DEFAULT_WEIGHT_LINEAGE: f64 = 0.15;
+
+/// Default base weight assigned to temporal proximity (`RN-01`).
+pub const DEFAULT_WEIGHT_TEMPORAL: f64 = 0.05;
+
+/// Minimum final score threshold required for [`ConfidenceLevel::High`] (`RN-02`).
+pub const CONFIDENCE_HIGH_THRESHOLD: f64 = 0.75;
+
+/// Minimum final score threshold required for [`ConfidenceLevel::Medium`] (`RN-02`).
+pub const CONFIDENCE_MEDIUM_THRESHOLD: f64 = 0.45;
+
+/// Minimum vector or structural partial score required alongside [`CONFIDENCE_HIGH_THRESHOLD`].
+pub const STRONG_SIGNAL_THRESHOLD: f64 = 0.50;
+
+/// Confidence classification returned alongside causal retrieval results (`RN-02`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConfidenceLevel {
+    Low,
+    Medium,
+    High,
+}
+
+/// Semantic outcome status of a retrieval query (`data-model.md`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RetrievalStatus {
+    Ok,
+    NotFound,
+    IncompleteIndex,
+}
+
+/// State of the underlying local index observed during retrieval (`data-model.md`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RetrievalIndexState {
+    Fresh,
+    Stale,
+    Empty,
+    NoVectors,
+}
+
+/// Granularity level of a retrieved [`Evidence`] record (`RN-06`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EvidenceGranularity {
+    Commit,
+    CommitFile,
+}
+
+/// Signal source contributing to an [`Evidence`] record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EvidenceSource {
+    Vector,
+    Structure,
+    Hybrid,
+}
+
+const fn default_true() -> bool {
+    true
+}
+
+/// Hard structural filters applied with `AND` semantics during hybrid retrieval (`data-model.md`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RetrievalFilters {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(default = "default_true")]
+    pub follow_renames: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+}
+
+impl Default for RetrievalFilters {
+    fn default() -> Self {
+        Self {
+            path: None,
+            follow_renames: true,
+            author: None,
+            from: None,
+            to: None,
+            limit: None,
+        }
+    }
+}
+
+/// Target accepted by [`crate::related_commits`] (`data-model.md`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RelatedTarget {
+    Commit {
+        hash: String,
+    },
+    Path {
+        path: String,
+        #[serde(default = "default_true")]
+        follow_renames: bool,
+    },
+}
+
+/// Normalized `[0.0, 1.0]` partial score breakdown per retrieval signal.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct PartialScores {
+    pub vector: f64,
+    pub structural: f64,
+    pub lineage: f64,
+    pub temporal: f64,
+}
+
+/// Effective hybrid fusion weights applied after renormalization.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SignalWeights {
+    pub vector: f64,
+    pub structural: f64,
+    pub lineage: f64,
+    pub temporal: f64,
+}
+
+impl Default for SignalWeights {
+    fn default() -> Self {
+        Self {
+            vector: DEFAULT_WEIGHT_VECTOR,
+            structural: DEFAULT_WEIGHT_STRUCTURAL,
+            lineage: DEFAULT_WEIGHT_LINEAGE,
+            temporal: DEFAULT_WEIGHT_TEMPORAL,
+        }
+    }
+}
+
+/// Single verifiable piece of causal evidence tied to a real commit persisted in SQLite.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Evidence {
+    pub commit_hash: String,
+    pub commit_time: String,
+    pub author_name: String,
+    pub author_email: String,
+    pub is_merge: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path_at_commit: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_id: Option<String>,
+    pub granularity: EvidenceGranularity,
+    pub source: EvidenceSource,
+    pub fragment: String,
+    pub score: f64,
+    pub partial_scores: PartialScores,
+}
+
+/// Structured read-only result returned by [`crate::explain_query`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RetrievalResult {
+    pub api_version: String,
+    pub repo_id: String,
+    pub query: String,
+    pub items: Vec<Evidence>,
+    pub confidence: ConfidenceLevel,
+    pub status: RetrievalStatus,
+    pub message: String,
+    pub index_state: RetrievalIndexState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stale_reason: Option<StaleReason>,
+    pub weights_used: SignalWeights,
+    pub total_candidates: usize,
+}
+
+/// Related commit discovered via [`crate::related_commits`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RelatedCommit {
+    pub commit_hash: String,
+    pub commit_time: String,
+    pub author_name: String,
+    pub author_email: String,
+    pub message_subject: String,
+    pub shared_file_ids: Vec<String>,
+    pub score: f64,
+    pub partial_scores: PartialScores,
+    pub reasons: Vec<String>,
+}

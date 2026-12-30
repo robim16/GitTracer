@@ -10,7 +10,7 @@ fn core_api_version_is_valid_semver() {
             "SemVer segment must be numeric: {part}"
         );
     }
-    assert_eq!(CORE_API_VERSION, "0.3.0");
+    assert_eq!(CORE_API_VERSION, "0.4.0");
 }
 
 #[test]
@@ -89,7 +89,41 @@ fn all_core_error_variants_serialize_cleanly_without_panic() {
         CoreError::UnsupportedSchemaVersion {
             db_path: "/tmp/index.db".to_owned(),
             found_version: 99,
-            max_supported_version: 2,
+            max_supported_version: 4,
+        },
+        CoreError::EmbeddingProviderNotConfigured {
+            provider: "openai".to_owned(),
+            missing_vars: vec!["GITTRACER_OPENAI_API_KEY".to_owned()],
+        },
+        CoreError::EmbeddingDimensionMismatch {
+            expected_dims: 64,
+            actual_dims: 32,
+        },
+        CoreError::EmbeddingProviderError {
+            provider: "ext".to_owned(),
+            message: "cuota agotada".to_owned(),
+            retryable: true,
+        },
+        CoreError::VectorStoreError {
+            operation: "search".to_owned(),
+            message: "blob inválido".to_owned(),
+        },
+        CoreError::VectorIndexIncompatible(Box::new(gittracer_core::VectorIndexMismatch {
+            repo_id: "repo-123".to_owned(),
+            stored_provider: "deterministic-local".to_owned(),
+            stored_model: "hash-sha256-v1".to_owned(),
+            stored_dims: 64,
+            requested_provider: "other".to_owned(),
+            requested_model: "m2".to_owned(),
+            requested_dims: 128,
+        })),
+        CoreError::InvalidQuery {
+            reason: "La consulta está vacía.".to_owned(),
+        },
+        CoreError::InvalidDateRange {
+            from: Some("2026-12-31".to_owned()),
+            to: Some("2026-01-01".to_owned()),
+            reason: "Rango invertido.".to_owned(),
         },
     ];
 
@@ -106,6 +140,13 @@ fn all_core_error_variants_serialize_cleanly_without_panic() {
         "IndexJobNotFound",
         "IndexCorrupted",
         "UnsupportedSchemaVersion",
+        "EmbeddingProviderNotConfigured",
+        "EmbeddingDimensionMismatch",
+        "EmbeddingProviderError",
+        "VectorStoreError",
+        "VectorIndexIncompatible",
+        "InvalidQuery",
+        "InvalidDateRange",
     ];
 
     for (err, expected_code) in variants.iter().zip(expected_codes.iter()) {

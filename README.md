@@ -20,11 +20,11 @@ gitTracer **no** es un cliente Git genérico con chat ni un automatizador simple
 
 | Capa | Tecnología / Versión | Estado |
 |---|---|---|
-| Core / Motor Git | **Rust (`edition 2021`, MSRV `1.82`) + `git2 0.21` (`vendored-libgit2`)** | **Etapas 0–1 implementadas** (`open_repo`, `repo_status`, `reindex`, `index_status`, `remove_repo_index`, `file_history`, `commit_summary`, `CORE_API_VERSION = "0.3.0"`, sin shell-out ni red) |
-| CLI | **Rust + `clap 4.5` + `serde_json 1.0`** | **Etapas 0–1 implementadas** (`gittracer open`, `gittracer status`, `gittracer index [--full] [--no-wait]`, `gittracer history <path> [--no-follow]`, `--repo`, `--json`, `--verbose`, `NO_COLOR`, exit codes `0/1/2/10`) |
-| Persistencia SQLite | **SQLite (`rusqlite 0.32` `bundled`)** | **Etapa 1 completa** (DB aislada `<app_data_dir>/repos/<repo_id>/index.db`, migraciones *forward-only* `v1 -> v2 -> v3`, `file_path_history`, upserts idempotentes, jobs en background) |
-| Contratos / Hashing | `serde 1.0`, `thiserror 2.0`, `sha2 0.10`, `dirs 6.0` | **Etapas 0–1 implementadas** (aislamiento local `<app_data_dir>/repos/<repo_id>/`) |
-| Vectores y RAG | `VectorStore` (`sqlite-vec` o `LanceDB` vía ADR-01) | Planificado en Etapa 2 (`SPEC-004`–`SPEC-005`) |
+| Core / Motor Git | **Rust (`edition 2021`, MSRV `1.82`) + `git2 0.21` (`vendored-libgit2`)** | **Etapas 0–2 implementadas** (`open_repo`, `repo_status`, `reindex`, `index_status`, `remove_repo_index`, `file_history`, `commit_summary`, `index_embeddings`, `embedding_status`, `explain_query`, `related_commits`, `CORE_API_VERSION = "0.4.0"`, sin shell-out ni red) |
+| CLI | **Rust + `clap 4.5` + `serde_json 1.0`** | **Etapas 0–2 implementadas** (`gittracer open`, `gittracer status`, `gittracer index [--full] [--no-wait]`, `gittracer history <path> [--no-follow]`, `gittracer explain <query> [--path] [--author] [--from] [--to] [--limit]`, `--repo`, `--json`, `--verbose`, `NO_COLOR`, exit codes `0/1/2/10`) |
+| Persistencia SQLite | **SQLite (`rusqlite 0.32` `bundled`)** | **Etapas 1–2 completas** (DB aislada `<app_data_dir>/repos/<repo_id>/index.db`, migraciones *forward-only* `v1 -> v2 -> v3 -> v4`, `file_path_history`, `vector_index_meta`, `embeddings`, `embedding_cache`, upserts idempotentes, jobs en background) |
+| Contratos / Hashing | `serde 1.0`, `thiserror 2.0`, `sha2 0.10`, `dirs 6.0` | **Etapas 0–2 implementadas** (aislamiento local `<app_data_dir>/repos/<repo_id>/`) |
+| Vectores y RAG | `SqliteVectorStore` + `EmbeddingProvider` abstracto (`DeterministicLocalProvider` offline) + motor híbrido | **Etapa 2 completa** (`SPEC-004`–`SPEC-005`) |
 | Desktop Shell & UI | **Tauri 2 + Svelte 5 + Tailwind CSS** | Planificado en Etapa 5 (`SPEC-008`–`SPEC-009`) |
 | Agent & MCP | **TypeScript (`strict`) + servidor MCP local** | Planificado en Etapas 6–7 (`SPEC-010`–`SPEC-012`) |
 
@@ -32,7 +32,7 @@ gitTracer **no** es un cliente Git genérico con chat ni un automatizador simple
 
 ## Estado actual y estructura del repositorio
 
-**Estado actual**: **Etapa 1 completa — Indexador SQLite y Linaje/Renames (`SPEC-001`, `SPEC-002` y `SPEC-003`) implementados**.
+**Estado actual**: **Etapa 2 completa — Store Vectorial y Recuperación Híbrida / Explicación Causal (`SPEC-001` a `SPEC-005`) implementados**.
 
 ```text
 GitTracer/
@@ -88,7 +88,7 @@ cargo build --release --workspace
 
 ---
 
-## Pruebas de interfaces (CLI y Core API — Etapas 0–1)
+## Pruebas de interfaces (CLI y Core API — Etapas 0–2)
 
 ### Comandos CLI disponibles
 
@@ -102,17 +102,21 @@ $env:GITTRACER_DATA_DIR = "$env:TEMP\gittracer-smoke"
 # 2. Abrir y registrar un repositorio local (inicializa repo-meta.json fuera de .git)
 .\target\release\gittracer.exe open fixtures/repos/merge-commit
 
-# 3. Indexar historial completo en SQLite local (soporta --full y --no-wait)
+# 3. Indexar historial completo y embeddings en SQLite local (soporta --full y --no-wait)
 .\target\release\gittracer.exe index --repo fixtures/repos/merge-commit --json
 
 # 4. Inspeccionar la evolución de un archivo siguiendo renames (soporta --no-follow y --json)
 .\target\release\gittracer.exe history pkg/core/gamma.txt --repo fixtures/repos/with-renames
 
-# 5. Consultar estado humano en español con diagnóstico extendido y sin color ANSI
+# 5. Ejecutar consulta causal híbrida basada en evidencia verificable (soporta --path, --author, --from, --to, --limit, --json, --verbose)
+.\target\release\gittracer.exe explain "payments calculation" --repo fixtures/repos/merge-commit --verbose
+.\target\release\gittracer.exe explain "alpha" --repo fixtures/repos/with-renames --path src/alpha.txt --from 2026-03-01 --to 2026-03-31 --json
+
+# 6. Consultar estado humano en español con diagnóstico extendido y sin color ANSI
 $env:NO_COLOR = "1"
 .\target\release\gittracer.exe status --repo fixtures/repos/merge-commit --verbose
 
-# 6. Consultar ayuda o versión (incluye CORE_API_VERSION)
+# 7. Consultar ayuda o versión (incluye CORE_API_VERSION)
 .\target\release\gittracer.exe --help
 .\target\release\gittracer.exe --version
 ```
@@ -121,24 +125,28 @@ $env:NO_COLOR = "1"
 
 | Código | Significado | Canal de salida |
 |---|---|---|
-| `0` | Ejecución exitosa, `--help` o `--version` | Datos en `stdout`, `stderr` vacío |
-| `1` | Error de uso CLI, `InvalidPath`, `InvalidCommitHash`, `StaleIndexRequiresFull` o `IndexJobInProgress` | `stdout` vacío, error en `stderr` |
-| `2` | `RepoNotFound`, `BareRepositoryUnsupported`, `NotIndexed`, `PathNotFound`, `CommitNotFound` o `IndexJobNotFound` | `stdout` vacío, error en `stderr` |
+| `0` | Ejecución exitosa (incluye `not_found` / `incomplete_index` en `explain`), `--help` o `--version` | Datos en `stdout`, `stderr` vacío (o advertencia `stale`) |
+| `1` | Error de uso CLI, `InvalidPath`, `InvalidCommitHash`, `InvalidQuery`, `InvalidDateRange`, `StaleIndexRequiresFull` o `IndexJobInProgress` | `stdout` vacío, error en `stderr` |
+| `2` | `RepoNotFound`, `BareRepositoryUnsupported`, `NotIndexed`, `PathNotFound`, `CommitNotFound`, `IndexJobNotFound` o `VectorIndexIncompatible` | `stdout` vacío, error en `stderr` |
 | `3` | *(Reservado para `preview`/`apply` en `SPEC-006`)* | — |
-| `10` | `IndexCorrupted`, `UnsupportedSchemaVersion`, `PermissionDenied`, `IoError` o `GitError` | `stdout` vacío, error en `stderr` |
+| `10` | `IndexCorrupted`, `UnsupportedSchemaVersion`, `EmbeddingProviderError`, `VectorStoreError`, `PermissionDenied`, `IoError` o `GitError` | `stdout` vacío, error en `stderr` |
 
 ### Contratos públicos de `gittracer-core`
 
-- `CORE_API_VERSION = "0.3.0"` (SemVer) y `FeatureFlags` post-MVP (`multimedia`, `ci_diagnostics`, `operator_mode` en `false` por defecto).
+- `CORE_API_VERSION = "0.4.0"` (SemVer) y `FeatureFlags` post-MVP (`multimedia`, `ci_diagnostics`, `operator_mode` en `false` por defecto).
 - `open_repo(path: &Path) -> Result<RepoHandle, CoreError>`
 - `repo_status(path: &Path) -> Result<RepoStatus, CoreError>`
 - `reindex(path: &Path, mode: IndexMode) -> Result<IndexJobHandle, CoreError>` (ejecución no bloqueante en segundo plano)
 - `index_status(path: &Path) -> Result<IndexStatus, CoreError>` (solo lectura, detecta `indexed` / `behind` / `stale`)
 - `file_history(repo_path: &Path, file_path: &str, follow_renames: bool) -> Result<FileHistoryResult, CoreError>` (solo lectura, sigue renames y reporta `is_stale`)
 - `commit_summary(repo_path: &Path, commit_hash: &str) -> Result<CommitSummary, CoreError>` (solo lectura, acepta hash completo o prefijo único `7..=40`)
+- `index_embeddings(repo_path: &Path, provider: &dyn EmbeddingProvider, rebuild: bool) -> Result<EmbeddingStats, CoreError>`
+- `embedding_status(repo_path: &Path) -> Result<VectorIndexStatus, CoreError>`
+- `explain_query(repo_path: &Path, natural_language: &str, filters: Option<&RetrievalFilters>) -> Result<RetrievalResult, CoreError>` (y `explain_query_with_provider`)
+- `related_commits(repo_path: &Path, target: &RelatedTarget, limit: Option<usize>) -> Result<Vec<RelatedCommit>, CoreError>` (y `related_commits_with_provider`)
 - `get_index_job(path: &Path, job_id: &str) -> Result<IndexJobInfo, CoreError>` y `wait_for_index_job(...)`
 - `remove_repo_index(path: &Path) -> Result<RemoveRepoIndexResult, CoreError>` (limpieza aislada en `<app_data_dir>/repos/<repo_id>/`)
-- Garantías: cero `panic` en fronteras públicas, cero shell-out a `git`, cero `VACUUM`/`ANALYZE` en apertura, migraciones *forward-only* (`v1 -> v2 -> v3`), rutas internas normalizadas con `/` relativas al repo y fechas UTC ISO-8601 (`...Z`).
+- Garantías: cero `panic` en fronteras públicas, cero shell-out a `git`, cero LLMs externos en el Core, cero `VACUUM`/`ANALYZE` en apertura, migraciones *forward-only* (`v1 -> v2 -> v3 -> v4`), rutas internas normalizadas con `/` relativas al repo y fechas UTC ISO-8601 (`...Z`).
 
 ---
 

@@ -94,7 +94,7 @@ fn cli_history_human_json_no_follow_and_errors() {
         .expect("run history json");
     assert_eq!(hist_json_out.status.code(), Some(0));
     let parsed: Value = serde_json::from_slice(&hist_json_out.stdout).expect("parse history json");
-    assert_eq!(parsed["api_version"], "0.3.0");
+    assert_eq!(parsed["api_version"], "0.4.0");
     assert_eq!(parsed["resolved_current_path"], "pkg/core/gamma.txt");
     assert_eq!(parsed["follow_renames"], true);
     assert_eq!(parsed["total_entries"], 5);
