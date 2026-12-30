@@ -567,6 +567,266 @@ fn parse_change_type(raw: &str) -> ChangeType {
     }
 }
 
+/// Minimal commit projection loaded once per retrieval query to avoid N+1 SQL reads.
+#[derive(Debug, Clone)]
+pub struct StoredCommitForRetrieval {
+    pub hash: String,
+    pub author_name: String,
+    pub author_email: String,
+    pub authored_at: String,
+    pub message_subject: String,
+    pub message_body: String,
+    pub is_merge: bool,
+}
+
+/// Minimal `commit_files` projection loaded once per retrieval query.
+#[derive(Debug, Clone)]
+pub struct StoredCommitFileForRetrieval {
+    pub commit_hash: String,
+    pub file_id: String,
+    pub path_at_commit: String,
+    pub diff_summary: Option<String>,
+    pub change_type: ChangeType,
+}
+
+/// Counts indexed commits belonging to `repo_id`.
+pub fn count_commits_for_repo(conn: &Connection, repo_id: &str) -> Result<u64, CoreError> {
+    let count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM commits WHERE repo_id = ?1;",
+            [repo_id],
+            |row| row.get(0),
+        )
+        .map_err(|err| io_err("count_commits_for_repo", err))?;
+    Ok(u64::try_from(count).unwrap_or(0))
+}
+
+/// Resolves deterministic `file_id`s associated with a normalized repository-relative path.
+///
+/// When `follow_renames` is `true`, searches both `file_path_history` and `files` so querying
+/// either a current path or any historical path resolves the full lineage `file_id`(s).
+/// Returns [`CoreError::PathNotFound`] if no record matches.
+pub fn resolve_file_ids_for_path(
+    conn: &Connection,
+    repo_id: &str,
+    schema_version: u32,
+    normalized_path: &str,
+    follow_renames: bool,
+) -> Result<Vec<String>, CoreError> {
+    let mut ids: HashSet<String> = HashSet::new();
+
+    if follow_renames {
+        if schema_version >= 3 {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT DISTINCT file_id FROM file_path_history WHERE repo_id = ?1 AND path = ?2;",
+                )
+                .map_err(|err| io_err("prepare_resolve_fph_ids", err))?;
+            let rows = stmt
+                .query_map(params![repo_id, normalized_path], |row| {
+                    row.get::<_, String>(0)
+                })
+                .map_err(|err| io_err("query_resolve_fph_ids", err))?;
+            for row in rows {
+                ids.insert(row.map_err(|err| io_err("read_resolve_fph_id", err))?);
+            }
+        }
+        let mut stmt = conn
+            .prepare("SELECT DISTINCT file_id FROM files WHERE repo_id = ?1 AND current_path = ?2;")
+            .map_err(|err| io_err("prepare_resolve_files_ids", err))?;
+        let rows = stmt
+            .query_map(params![repo_id, normalized_path], |row| {
+                row.get::<_, String>(0)
+            })
+            .map_err(|err| io_err("query_resolve_files_ids", err))?;
+        for row in rows {
+            ids.insert(row.map_err(|err| io_err("read_resolve_files_id", err))?);
+        }
+    } else {
+        let mut stmt = conn
+            .prepare(
+                r#"
+                SELECT DISTINCT cf.file_id
+                FROM commit_files cf
+                INNER JOIN commits c ON c.hash = cf.commit_hash
+                WHERE c.repo_id = ?1 AND cf.path_at_commit = ?2;
+                "#,
+            )
+            .map_err(|err| io_err("prepare_resolve_exact_ids", err))?;
+        let rows = stmt
+            .query_map(params![repo_id, normalized_path], |row| {
+                row.get::<_, String>(0)
+            })
+            .map_err(|err| io_err("query_resolve_exact_ids", err))?;
+        for row in rows {
+            ids.insert(row.map_err(|err| io_err("read_resolve_exact_id", err))?);
+        }
+    }
+
+    if ids.is_empty() {
+        return Err(CoreError::PathNotFound {
+            path: normalized_path.to_owned(),
+        });
+    }
+
+    let mut sorted: Vec<String> = ids.into_iter().collect();
+    sorted.sort();
+    Ok(sorted)
+}
+
+/// Loads commits matching the hard `AND` filters in a single read-only SQLite query.
+pub fn load_filtered_commits(
+    conn: &Connection,
+    repo_id: &str,
+    author_lower: Option<&str>,
+    from_iso_utc: Option<&str>,
+    to_iso_utc: Option<&str>,
+) -> Result<Vec<StoredCommitForRetrieval>, CoreError> {
+    let mut sql = String::from(
+        r#"
+        SELECT hash, author_name, author_email, authored_at, message_subject, message_body, is_merge
+        FROM commits
+        WHERE repo_id = ?1
+        "#,
+    );
+    let mut dyn_params: Vec<String> = vec![repo_id.to_owned()];
+
+    if let Some(author) = author_lower {
+        let idx = dyn_params.len() + 1;
+        sql.push_str(&format!(
+            " AND (LOWER(author_name) LIKE ?{idx} OR LOWER(author_email) LIKE ?{idx})"
+        ));
+        dyn_params.push(format!("%{author}%"));
+    }
+    if let Some(from) = from_iso_utc {
+        let idx = dyn_params.len() + 1;
+        sql.push_str(&format!(" AND authored_at >= ?{idx}"));
+        dyn_params.push(from.to_owned());
+    }
+    if let Some(to) = to_iso_utc {
+        let idx = dyn_params.len() + 1;
+        sql.push_str(&format!(" AND authored_at <= ?{idx}"));
+        dyn_params.push(to.to_owned());
+    }
+    sql.push_str(" ORDER BY authored_at DESC, hash ASC;");
+
+    let mut stmt = conn
+        .prepare(&sql)
+        .map_err(|err| io_err("prepare_load_filtered_commits", err))?;
+
+    let param_refs: Vec<&dyn rusqlite::ToSql> = dyn_params
+        .iter()
+        .map(|s| s as &dyn rusqlite::ToSql)
+        .collect();
+    let rows = stmt
+        .query_map(param_refs.as_slice(), |row| {
+            let is_merge_int: i64 = row.get(6)?;
+            Ok(StoredCommitForRetrieval {
+                hash: row.get(0)?,
+                author_name: row.get(1)?,
+                author_email: row.get(2)?,
+                authored_at: row.get(3)?,
+                message_subject: row.get(4)?,
+                message_body: row.get(5)?,
+                is_merge: is_merge_int != 0,
+            })
+        })
+        .map_err(|err| io_err("query_load_filtered_commits", err))?;
+
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row.map_err(|err| io_err("read_filtered_commit_row", err))?);
+    }
+    Ok(out)
+}
+
+/// Loads all `commit_files` rows belonging to `repo_id` in a single query ordered deterministically.
+pub fn load_commit_files_for_repo(
+    conn: &Connection,
+    repo_id: &str,
+) -> Result<Vec<StoredCommitFileForRetrieval>, CoreError> {
+    let mut stmt = conn
+        .prepare(
+            r#"
+            SELECT cf.commit_hash, cf.file_id, cf.path_at_commit, cf.diff_summary, cf.change_type
+            FROM commit_files cf
+            INNER JOIN commits c ON c.hash = cf.commit_hash
+            WHERE c.repo_id = ?1
+            ORDER BY cf.commit_hash ASC, cf.path_at_commit ASC;
+            "#,
+        )
+        .map_err(|err| io_err("prepare_load_commit_files_for_repo", err))?;
+
+    let rows = stmt
+        .query_map([repo_id], |row| {
+            let change_type_raw: String = row.get(4)?;
+            Ok(StoredCommitFileForRetrieval {
+                commit_hash: row.get(0)?,
+                file_id: row.get(1)?,
+                path_at_commit: row.get(2)?,
+                diff_summary: row.get(3)?,
+                change_type: parse_change_type(&change_type_raw),
+            })
+        })
+        .map_err(|err| io_err("query_load_commit_files_for_repo", err))?;
+
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row.map_err(|err| io_err("read_commit_file_retrieval_row", err))?);
+    }
+    Ok(out)
+}
+
+/// Resolves a full 40-char commit hash or unique prefix (`7..=40` hex chars) inside `repo_id`.
+pub fn resolve_commit_hash_strict(
+    conn: &Connection,
+    repo_id: &str,
+    normalized_hash: &str,
+) -> Result<String, CoreError> {
+    let matches: Vec<String> = if normalized_hash.len() == 40 {
+        conn.query_row(
+            "SELECT hash FROM commits WHERE repo_id = ?1 AND hash = ?2;",
+            params![repo_id, normalized_hash],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(|err| io_err("resolve_commit_exact", err))?
+        .into_iter()
+        .collect()
+    } else {
+        let pattern = format!("{normalized_hash}%");
+        let mut stmt = conn
+            .prepare(
+                "SELECT hash FROM commits WHERE repo_id = ?1 AND hash LIKE ?2 ORDER BY hash ASC LIMIT 2;",
+            )
+            .map_err(|err| io_err("prepare_resolve_commit_prefix", err))?;
+        let rows = stmt
+            .query_map(params![repo_id, pattern], |row| row.get::<_, String>(0))
+            .map_err(|err| io_err("query_resolve_commit_prefix", err))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|err| io_err("read_resolve_commit_prefix", err))?);
+        }
+        out
+    };
+
+    match matches.len() {
+        0 => Err(CoreError::CommitNotFound {
+            hash: normalized_hash.to_owned(),
+        }),
+        1 => matches
+            .into_iter()
+            .next()
+            .ok_or_else(|| CoreError::CommitNotFound {
+                hash: normalized_hash.to_owned(),
+            }),
+        _ => Err(CoreError::InvalidCommitHash {
+            hash: normalized_hash.to_owned(),
+            reason: "El prefijo de hash es ambiguo y coincide con múltiples commits.".to_owned(),
+        }),
+    }
+}
+
 fn io_err(operation: &str, err: rusqlite::Error) -> CoreError {
     CoreError::IoError {
         operation: operation.to_owned(),

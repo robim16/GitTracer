@@ -117,6 +117,14 @@ fn all_core_error_variants_serialize_cleanly_without_panic() {
             requested_model: "m2".to_owned(),
             requested_dims: 128,
         })),
+        CoreError::InvalidQuery {
+            reason: "La consulta está vacía.".to_owned(),
+        },
+        CoreError::InvalidDateRange {
+            from: Some("2026-12-31".to_owned()),
+            to: Some("2026-01-01".to_owned()),
+            reason: "Rango invertido.".to_owned(),
+        },
     ];
 
     let expected_codes = [
@@ -137,6 +145,8 @@ fn all_core_error_variants_serialize_cleanly_without_panic() {
         "EmbeddingProviderError",
         "VectorStoreError",
         "VectorIndexIncompatible",
+        "InvalidQuery",
+        "InvalidDateRange",
     ];
 
     for (err, expected_code) in variants.iter().zip(expected_codes.iter()) {

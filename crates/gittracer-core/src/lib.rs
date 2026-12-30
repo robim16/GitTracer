@@ -12,6 +12,7 @@ pub mod model;
 pub mod normalize;
 pub mod query;
 pub mod repo;
+pub mod retrieval;
 pub mod time_utc;
 pub mod vector;
 pub mod version;
@@ -25,15 +26,23 @@ pub use indexer::diff_summary::{
 pub use indexer::walker::DEFAULT_RENAME_THRESHOLD;
 pub use indexer::{get_index_job, index_status, reindex, remove_repo_index, wait_for_index_job};
 pub use model::{
-    ChangeType, CommitFileSummary, CommitSummary, DiffSummaryLimits, EmbeddingObjectType,
-    EmbeddingStats, FileHistoryEntry, FileHistoryResult, HeadCommit, IndexJobHandle, IndexJobInfo,
-    IndexJobStatus, IndexMode, IndexState, IndexStatus, LocalRepoWorkspace, RemoveRepoIndexResult,
-    RepoHandle, RepoStatus, StaleReason, VectorIndexMeta, VectorIndexStatus, VectorRecord,
-    VectorSearchHit, WorktreeEntry, WorktreeEntryKind, WorktreeSummary, WORKSPACE_META_FILENAME,
-    WORKSPACE_META_SCHEMA_VERSION,
+    ChangeType, CommitFileSummary, CommitSummary, ConfidenceLevel, DiffSummaryLimits,
+    EmbeddingObjectType, EmbeddingStats, Evidence, EvidenceGranularity, EvidenceSource,
+    FileHistoryEntry, FileHistoryResult, HeadCommit, IndexJobHandle, IndexJobInfo, IndexJobStatus,
+    IndexMode, IndexState, IndexStatus, LocalRepoWorkspace, PartialScores, RelatedCommit,
+    RelatedTarget, RemoveRepoIndexResult, RepoHandle, RepoStatus, RetrievalFilters,
+    RetrievalIndexState, RetrievalResult, RetrievalStatus, SignalWeights, StaleReason,
+    VectorIndexMeta, VectorIndexStatus, VectorRecord, VectorSearchHit, WorktreeEntry,
+    WorktreeEntryKind, WorktreeSummary, CONFIDENCE_HIGH_THRESHOLD, CONFIDENCE_MEDIUM_THRESHOLD,
+    DEFAULT_RETRIEVAL_LIMIT, DEFAULT_WEIGHT_LINEAGE, DEFAULT_WEIGHT_STRUCTURAL,
+    DEFAULT_WEIGHT_TEMPORAL, DEFAULT_WEIGHT_VECTOR, MAX_QUERY_LEN_BYTES, MAX_RETRIEVAL_LIMIT,
+    STRONG_SIGNAL_THRESHOLD, WORKSPACE_META_FILENAME, WORKSPACE_META_SCHEMA_VERSION,
 };
 pub use query::{commit_summary, file_history};
 pub use repo::{open_repo, repo_status};
+pub use retrieval::{
+    explain_query, explain_query_with_provider, related_commits, related_commits_with_provider,
+};
 pub use vector::{
     embedding_status, index_embeddings, DeterministicLocalProvider, EmbeddingConfig,
     EmbeddingProvider, SqliteVectorStore, VectorStore, DEFAULT_DETERMINISTIC_MODEL,

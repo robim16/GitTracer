@@ -22,17 +22,19 @@ pub const fn exit_code_for_core_error(err: &CoreError) -> i32 {
     match err {
         CoreError::InvalidPath { .. }
         | CoreError::InvalidCommitHash { .. }
+        | CoreError::InvalidQuery { .. }
+        | CoreError::InvalidDateRange { .. }
         | CoreError::StaleIndexRequiresFull { .. }
         | CoreError::IndexJobInProgress { .. }
         | CoreError::EmbeddingProviderNotConfigured { .. }
-        | CoreError::EmbeddingDimensionMismatch { .. }
-        | CoreError::VectorIndexIncompatible(..) => EXIT_USAGE_OR_VALIDATION,
+        | CoreError::EmbeddingDimensionMismatch { .. } => EXIT_USAGE_OR_VALIDATION,
         CoreError::RepoNotFound { .. }
         | CoreError::BareRepositoryUnsupported { .. }
         | CoreError::NotIndexed { .. }
         | CoreError::PathNotFound { .. }
         | CoreError::CommitNotFound { .. }
-        | CoreError::IndexJobNotFound { .. } => EXIT_NOT_FOUND_OR_UNSUPPORTED,
+        | CoreError::IndexJobNotFound { .. }
+        | CoreError::VectorIndexIncompatible(..) => EXIT_NOT_FOUND_OR_UNSUPPORTED,
         CoreError::PermissionDenied { .. }
         | CoreError::IoError { .. }
         | CoreError::GitError { .. }
@@ -134,6 +136,20 @@ mod tests {
                     requested_dims: 128,
                 }
             ))),
+            EXIT_NOT_FOUND_OR_UNSUPPORTED
+        );
+        assert_eq!(
+            exit_code_for_core_error(&CoreError::InvalidQuery {
+                reason: "vacía".into()
+            }),
+            EXIT_USAGE_OR_VALIDATION
+        );
+        assert_eq!(
+            exit_code_for_core_error(&CoreError::InvalidDateRange {
+                from: Some("2026-12-31".into()),
+                to: Some("2026-01-01".into()),
+                reason: "invertido".into()
+            }),
             EXIT_USAGE_OR_VALIDATION
         );
         assert_eq!(

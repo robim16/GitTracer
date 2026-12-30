@@ -19,8 +19,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use clap::error::ErrorKind;
 use clap::Parser;
 use gittracer_core::{
-    file_history, index_status, open_repo, reindex, repo_status, wait_for_index_job, CoreError,
-    IndexJobHandle, IndexJobStatus, IndexMode, IndexState, CORE_API_VERSION,
+    explain_query, file_history, index_status, open_repo, reindex, repo_status, wait_for_index_job,
+    CoreError, IndexJobHandle, IndexJobStatus, IndexMode, IndexState, RetrievalFilters,
+    RetrievalIndexState, CORE_API_VERSION,
 };
 use serde::{Deserialize, Serialize};
 
@@ -55,7 +56,7 @@ fn main() -> ExitCode {
     let Some(command) = cli.command else {
         output::write_cli_error(
             "CliUsageError",
-            "Se requiere un subcomando ('open', 'status', 'index' o 'history'). Ejecuta 'gittracer --help' para más información.",
+            "Se requiere un subcomando ('open', 'status', 'index', 'history' o 'explain'). Ejecuta 'gittracer --help' para más información.",
             cli.json,
         );
         return exit_code(exit_codes::EXIT_USAGE_OR_VALIDATION);
@@ -70,6 +71,27 @@ fn main() -> ExitCode {
         Commands::History { path, no_follow } => {
             run_history(cli.repo, &path, !no_follow, cli.json, cli.verbose)
         }
+        Commands::Explain {
+            query,
+            path,
+            author,
+            from,
+            to,
+            limit,
+        } => run_explain(
+            cli.repo,
+            &query,
+            RetrievalFilters {
+                path,
+                follow_renames: true,
+                author,
+                from,
+                to,
+                limit,
+            },
+            cli.json,
+            cli.verbose,
+        ),
         Commands::InternalIndexWorker { full, handshake } => {
             run_internal_worker(cli.repo, full, &handshake)
         }
@@ -118,6 +140,26 @@ fn run_history(
                 output::write_stale_warning();
             }
             output::write_history_success(&result, json, verbose)
+        },
+    )
+}
+
+fn run_explain(
+    repo_flag: Option<PathBuf>,
+    query: &str,
+    filters: RetrievalFilters,
+    json: bool,
+    verbose: bool,
+) -> ExitCode {
+    let target = repo_flag.unwrap_or_else(|| PathBuf::from("."));
+    handle_core_result(
+        explain_query(&target, query, Some(&filters)),
+        json,
+        |result| {
+            if result.index_state == RetrievalIndexState::Stale {
+                output::write_stale_warning();
+            }
+            output::write_explain_success(&result, json, verbose)
         },
     )
 }

@@ -124,6 +124,18 @@ pub enum CoreError {
     /// Existing persisted vectors were created with a different provider, model, or dimensionality.
     #[error("El índice vectorial del repositorio '{}' es incompatible (actual: {}/{}/{}d, solicitado: {}/{}/{}d). Ejecuta una reconstrucción vectorial.", .0.repo_id, .0.stored_provider, .0.stored_model, .0.stored_dims, .0.requested_provider, .0.requested_model, .0.requested_dims)]
     VectorIndexIncompatible(Box<VectorIndexMismatch>),
+
+    /// The natural-language retrieval query or pagination limit is invalid.
+    #[error("Consulta inválida: {reason}")]
+    InvalidQuery { reason: String },
+
+    /// A UTC date bound is malformed or the date range is inverted (`from > to`).
+    #[error("Rango de fechas inválido: {reason}")]
+    InvalidDateRange {
+        from: Option<String>,
+        to: Option<String>,
+        reason: String,
+    },
 }
 
 /// Machine-readable JSON error envelope emitted by Core IPC boundaries and CLI `--json` errors.
@@ -186,6 +198,8 @@ impl CoreError {
             Self::EmbeddingProviderError { .. } => "EmbeddingProviderError",
             Self::VectorStoreError { .. } => "VectorStoreError",
             Self::VectorIndexIncompatible(..) => "VectorIndexIncompatible",
+            Self::InvalidQuery { .. } => "InvalidQuery",
+            Self::InvalidDateRange { .. } => "InvalidDateRange",
         }
     }
 
@@ -248,6 +262,12 @@ impl CoreError {
                 "requested_provider": mismatch.requested_provider,
                 "requested_model": mismatch.requested_model,
                 "requested_dims": mismatch.requested_dims
+            })),
+            Self::InvalidQuery { reason } => Some(json!({ "reason": reason })),
+            Self::InvalidDateRange { from, to, reason } => Some(json!({
+                "from": from,
+                "to": to,
+                "reason": reason
             })),
         };
         ErrorEnvelope::new(self.code(), self.to_string(), details)
