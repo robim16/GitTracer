@@ -80,6 +80,66 @@ pub enum Commands {
         #[arg(long = "limit", value_name = "N")]
         limit: Option<usize>,
     },
+    /// Previsualiza o aplica la restauración selectiva de un archivo siguiendo renames
+    Restore {
+        /// Ruta relativa al repositorio del archivo a restaurar
+        #[arg(value_name = "PATH")]
+        path: String,
+        /// Commit hash o fecha ISO-8601 UTC objetivo (YYYY-MM-DD o timestamp con zona)
+        #[arg(long = "to", value_name = "DATE|COMMIT")]
+        to: String,
+        /// Solo genera y muestra el preview sin modificar el repositorio (comportamiento por defecto)
+        #[arg(long = "preview")]
+        preview: bool,
+        /// Aplica un preview vigente identificado por --preview-id
+        #[arg(long = "apply")]
+        apply: bool,
+        /// Identificador del preview vigente generado previamente
+        #[arg(long = "preview-id", value_name = "ID")]
+        preview_id: Option<String>,
+        /// Motivo adicional para registrar en el mensaje de commit generado
+        #[arg(long = "message", value_name = "TEXTO")]
+        message: Option<String>,
+        /// Crea una rama nueva con el commit resultante en lugar de avanzar HEAD
+        #[arg(long = "create-branch", value_name = "RAMA")]
+        create_branch: Option<String>,
+        /// Reservado para flujos explícitos; nunca salta el preview de mutaciones por defecto
+        #[arg(long = "yes")]
+        yes: bool,
+    },
+    /// Previsualiza o aplica una reversión parcial de un commit acotada a rutas explícitas
+    #[command(name = "revert-partial")]
+    RevertPartial {
+        /// Commit hash (completo o prefijo) a revertir parcialmente
+        #[arg(value_name = "COMMIT")]
+        commit: String,
+        /// Rutas relativas separadas por coma (p. ej. src/a.rs,src/b.rs)
+        #[arg(
+            long = "paths",
+            value_name = "P1,P2",
+            value_delimiter = ',',
+            required = true
+        )]
+        paths: Vec<String>,
+        /// Solo genera y muestra el preview sin modificar el repositorio (comportamiento por defecto)
+        #[arg(long = "preview")]
+        preview: bool,
+        /// Aplica un preview vigente identificado por --preview-id
+        #[arg(long = "apply")]
+        apply: bool,
+        /// Identificador del preview vigente generado previamente
+        #[arg(long = "preview-id", value_name = "ID")]
+        preview_id: Option<String>,
+        /// Motivo adicional para registrar en el mensaje de commit generado
+        #[arg(long = "message", value_name = "TEXTO")]
+        message: Option<String>,
+        /// Crea una rama nueva con el commit resultante en lugar de avanzar HEAD
+        #[arg(long = "create-branch", value_name = "RAMA")]
+        create_branch: Option<String>,
+        /// Reservado para flujos explícitos; nunca salta el preview de mutaciones por defecto
+        #[arg(long = "yes")]
+        yes: bool,
+    },
     /// Internal detached worker used by `gittracer index --no-wait`
     #[command(name = "__index-worker", hide = true)]
     InternalIndexWorker {

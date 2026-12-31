@@ -7,7 +7,7 @@ use crate::normalize::host_path_to_string;
 use crate::time_utc::now_utc_iso8601;
 
 /// Highest SQLite schema version supported by this build of `gittracer-core`.
-pub const CURRENT_SCHEMA_VERSION: u32 = 4;
+pub const CURRENT_SCHEMA_VERSION: u32 = 5;
 
 const MIGRATION_V1_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -191,6 +191,28 @@ CREATE TABLE IF NOT EXISTS embedding_cache (
 UPDATE repositories SET index_version = 4;
 "#;
 
+const MIGRATION_V5_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS pending_previews (
+    preview_id TEXT PRIMARY KEY,
+    repo_id TEXT NOT NULL REFERENCES repositories(id) ON DELETE CASCADE,
+    operation_kind TEXT NOT NULL CHECK (operation_kind IN ('restore', 'partial_revert')),
+    status TEXT NOT NULL CHECK (status IN ('pending', 'consumed')),
+    head_commit_hash TEXT NOT NULL,
+    target_commit_hash TEXT NOT NULL,
+    target_spec TEXT NOT NULL,
+    snapshot_json TEXT NOT NULL,
+    preview_json TEXT NOT NULL,
+    created_at_utc TEXT NOT NULL,
+    expires_at_utc TEXT NOT NULL,
+    consumed_at_utc TEXT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_pending_previews_repo_status
+    ON pending_previews(repo_id, status, expires_at_utc);
+
+UPDATE repositories SET index_version = 5;
+"#;
+
 /// Validates structural integrity (`PRAGMA quick_check(1)` without running `VACUUM` or `ANALYZE`)
 /// and returns the detected schema version (`0` for a brand-new empty SQLite database).
 pub fn inspect_schema_version(conn: &Connection, db_path: &Path) -> Result<u32, CoreError> {
@@ -330,6 +352,7 @@ fn apply_single_migration(
         2 => ("002_index_jobs_and_indexes", MIGRATION_V2_SQL, false),
         3 => ("003_file_lineage_and_renames", MIGRATION_V3_SQL, true),
         4 => ("004_embeddings_and_vector_cache", MIGRATION_V4_SQL, false),
+        5 => ("005_pending_previews", MIGRATION_V5_SQL, false),
         _ => {
             return Err(CoreError::UnsupportedSchemaVersion {
                 db_path: db_display.to_owned(),
@@ -401,7 +424,21 @@ fn verify_required_tables(
     db_display: &str,
     version: u32,
 ) -> Result<(), CoreError> {
-    let required: &[&str] = if version >= 4 {
+    let required: &[&str] = if version >= 5 {
+        &[
+            "schema_migrations",
+            "repositories",
+            "commits",
+            "files",
+            "commit_files",
+            "index_jobs",
+            "file_path_history",
+            "vector_index_meta",
+            "embeddings",
+            "embedding_cache",
+            "pending_previews",
+        ]
+    } else if version >= 4 {
         &[
             "schema_migrations",
             "repositories",

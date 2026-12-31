@@ -571,3 +571,180 @@ pub struct RelatedCommit {
     pub partial_scores: PartialScores,
     pub reasons: Vec<String>,
 }
+
+/// Default TTL in seconds for generated mutation previews (`15` minutes per `SPEC-006`).
+pub const DEFAULT_PREVIEW_TTL_SECONDS: i64 = 900;
+
+/// Target selector accepted by [`crate::preview_restore_file`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RestoreTarget {
+    Commit { hash: String },
+    Date { value: String },
+}
+
+/// Type of safe two-phase mutation represented by a [`DiffPreview`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OperationKind {
+    Restore,
+    PartialRevert,
+}
+
+impl OperationKind {
+    /// Stable SQL/string identifier for `pending_previews.operation_kind`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Restore => "restore",
+            Self::PartialRevert => "partial_revert",
+        }
+    }
+
+    /// Parses a persisted SQL identifier into an [`OperationKind`].
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "restore" => Some(Self::Restore),
+            "partial_revert" => Some(Self::PartialRevert),
+            _ => None,
+        }
+    }
+}
+
+/// Lifecycle state of a persisted mutation preview (`data-model.md`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PreviewStatus {
+    Pending,
+    Consumed,
+}
+
+impl PreviewStatus {
+    /// Stable SQL/string identifier for `pending_previews.status`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Consumed => "consumed",
+        }
+    }
+
+    /// Parses a persisted SQL identifier into a [`PreviewStatus`].
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "pending" => Some(Self::Pending),
+            "consumed" => Some(Self::Consumed),
+            _ => None,
+        }
+    }
+}
+
+/// Warning codes emitted inside [`DiffPreview::warnings`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PreviewWarningCode {
+    DirtyWorktree,
+    RenameDetected,
+    RelatedTestsLikely,
+    ConflictDetected,
+    NoChanges,
+}
+
+/// Structured warning attached to a [`DiffPreview`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PreviewWarning {
+    pub code: PreviewWarningCode,
+    pub message: String,
+    pub related_paths: Vec<String>,
+}
+
+/// Per-file diff projection inside [`DiffPreview`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileDiff {
+    pub requested_path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub historical_path: Option<String>,
+    pub current_path: String,
+    pub file_id: String,
+    pub additions: usize,
+    pub deletions: usize,
+    pub unified_diff: String,
+    pub has_conflict: bool,
+    pub is_deleted_after: bool,
+}
+
+/// Aggregated statistics for a [`DiffPreview`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiffPreviewStats {
+    pub files_affected: usize,
+    pub additions: usize,
+    pub deletions: usize,
+    pub has_conflicts: bool,
+}
+
+/// Read-only preview artifact returned by `preview_restore_file` and `preview_partial_revert`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiffPreview {
+    pub api_version: String,
+    pub repo_id: String,
+    pub preview_id: String,
+    pub operation_kind: OperationKind,
+    pub status: PreviewStatus,
+    pub created_at_utc: String,
+    pub expires_at_utc: String,
+    pub head_commit_hash: String,
+    pub target_commit_hash: String,
+    pub target_spec: String,
+    pub stats: DiffPreviewStats,
+    pub files: Vec<FileDiff>,
+    pub warnings: Vec<PreviewWarning>,
+}
+
+/// Optional parameters supplied to `apply_restore` and `apply_partial_revert`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApplyOptions {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub create_branch: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+/// Result returned after a successful non-destructive `apply_*` operation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApplyResult {
+    pub api_version: String,
+    pub repo_id: String,
+    pub preview_id: String,
+    pub operation_kind: OperationKind,
+    pub commit_hash: String,
+    pub branch_name: String,
+    pub created_branch: bool,
+    pub applied_paths: Vec<String>,
+    pub commit_message: String,
+}
+
+/// Internal precondition snapshot per file persisted in `pending_previews.snapshot_json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileTargetSnapshot {
+    pub requested_path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub historical_path: Option<String>,
+    pub current_path: String,
+    pub file_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub head_blob_oid: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_blob_oid: Option<String>,
+    pub has_conflict: bool,
+}
+
+/// Internal precondition snapshot persisted in `pending_previews.snapshot_json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PreviewSnapshot {
+    pub head_commit_hash: String,
+    pub target_commit_hash: String,
+    pub target_spec: String,
+    pub files: Vec<FileTargetSnapshot>,
+}

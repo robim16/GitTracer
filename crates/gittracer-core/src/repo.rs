@@ -204,7 +204,7 @@ pub(crate) fn read_head_state(repo: &Repository, git_dir: &Path) -> Result<HeadS
     }
 }
 
-fn read_worktree_summary(
+pub(crate) fn read_worktree_summary(
     repo: &Repository,
     canonical_root: &Path,
 ) -> Result<WorktreeSummary, CoreError> {

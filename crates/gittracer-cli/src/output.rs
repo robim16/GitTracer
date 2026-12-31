@@ -2,9 +2,10 @@ use std::env;
 use std::io::{self, IsTerminal, Write};
 
 use gittracer_core::{
-    ChangeType, ConfidenceLevel, CoreError, ErrorEnvelope, EvidenceSource, FileHistoryResult,
-    IndexJobHandle, IndexJobInfo, IndexMode, IndexState, IndexStatus, RepoHandle, RepoStatus,
-    RetrievalIndexState, RetrievalResult, RetrievalStatus, WorktreeEntryKind,
+    ApplyResult, ChangeType, ConfidenceLevel, CoreError, DiffPreview, ErrorEnvelope,
+    EvidenceSource, FileHistoryResult, IndexJobHandle, IndexJobInfo, IndexMode, IndexState,
+    IndexStatus, OperationKind, PreviewWarningCode, RepoHandle, RepoStatus, RetrievalIndexState,
+    RetrievalResult, RetrievalStatus, WorktreeEntryKind,
 };
 use serde::Serialize;
 
@@ -183,6 +184,16 @@ pub fn write_core_error(err: &CoreError, json: bool) {
     let color = should_use_color(stderr.is_terminal());
     let prefix = style("Error", "1;31", color);
     let _ = writeln!(stderr, "{prefix} [{}]: {}", err.code(), err);
+    if let CoreError::AmbiguousDate { candidates, .. } = err {
+        for cand in candidates {
+            let short: String = cand.commit_hash.chars().take(7).collect();
+            let _ = writeln!(
+                stderr,
+                "  - {short} ({}): {}",
+                cand.timestamp_utc, cand.message_subject
+            );
+        }
+    }
     let _ = stderr.flush();
 }
 
@@ -554,6 +565,152 @@ fn write_explain_verbose_footer(
         writeln!(stdout, "  Motivo stale:     {reason:?}")?;
     }
     Ok(())
+}
+
+/// Renders a read-only [`DiffPreview`] to `stdout` in Spanish or JSON.
+pub fn write_diff_preview(preview: &DiffPreview, json: bool, verbose: bool) -> io::Result<()> {
+    let mut stdout = io::stdout().lock();
+    if json {
+        let serialized = serde_json::to_string_pretty(preview).map_err(io::Error::other)?;
+        writeln!(stdout, "{serialized}")?;
+        return stdout.flush();
+    }
+
+    let color = should_use_color(stdout.is_terminal());
+    let op_label = match preview.operation_kind {
+        OperationKind::Restore => "restauración selectiva",
+        OperationKind::PartialRevert => "reversión parcial",
+    };
+    let title = style(&format!("Preview de {op_label}"), "1;36", color);
+    writeln!(stdout, "{title}")?;
+    writeln!(stdout, "  Preview-ID:  {}", preview.preview_id)?;
+    writeln!(stdout, "  Expira (UTC): {}", preview.expires_at_utc)?;
+    writeln!(
+        stdout,
+        "  Objetivo:    {} ({})",
+        preview.target_spec,
+        &preview.target_commit_hash[..7.min(preview.target_commit_hash.len())]
+    )?;
+    writeln!(
+        stdout,
+        "  Resumen:     {} archivo(s), +{} / -{} línea(s){}",
+        preview.stats.files_affected,
+        preview.stats.additions,
+        preview.stats.deletions,
+        if preview.stats.has_conflicts {
+            " [CON CONFLICTOS]"
+        } else {
+            ""
+        }
+    )?;
+
+    if !preview.warnings.is_empty() {
+        writeln!(stdout, "  Advertencias:")?;
+        for warning in &preview.warnings {
+            let code_label = warning_code_label(warning.code);
+            let warn_tag = style(code_label, "33", color);
+            writeln!(stdout, "    - [{warn_tag}] {}", warning.message)?;
+        }
+    }
+
+    for file in &preview.files {
+        writeln!(stdout)?;
+        let header = match file.historical_path.as_deref() {
+            Some(old) => format!("Archivo: {} (linaje desde {old})", file.current_path),
+            None => format!("Archivo: {}", file.current_path),
+        };
+        writeln!(stdout, "  {}", style(&header, "1", color))?;
+        if file.has_conflict {
+            writeln!(
+                stdout,
+                "    {}",
+                style(
+                    "CONFLICTO detectado en reverse-patch en memoria (apply abortará sin escribir marcadores).",
+                    "1;31",
+                    color
+                )
+            )?;
+        } else if file.unified_diff.is_empty() {
+            writeln!(stdout, "    (sin cambios efectivos)")?;
+        } else {
+            for line in file.unified_diff.lines() {
+                writeln!(stdout, "    {line}")?;
+            }
+        }
+    }
+
+    writeln!(stdout)?;
+    let apply_cmd = match preview.operation_kind {
+        OperationKind::Restore => "restore",
+        OperationKind::PartialRevert => "revert-partial",
+    };
+    writeln!(
+        stdout,
+        "No se modificó el repositorio. Para aplicar ejecuta 'gittracer {apply_cmd} ... --apply --preview-id {}'",
+        preview.preview_id
+    )?;
+
+    if verbose {
+        writeln!(stdout)?;
+        writeln!(stdout, "Diagnóstico técnico:")?;
+        writeln!(stdout, "  CORE_API_VERSION: {}", preview.api_version)?;
+        writeln!(stdout, "  Repositorio ID:   {}", preview.repo_id)?;
+        writeln!(stdout, "  HEAD snapshot:    {}", preview.head_commit_hash)?;
+        writeln!(stdout, "  Creado (UTC):     {}", preview.created_at_utc)?;
+    }
+
+    stdout.flush()
+}
+
+/// Renders an [`ApplyResult`] to `stdout` in Spanish or JSON.
+pub fn write_apply_result(result: &ApplyResult, json: bool, verbose: bool) -> io::Result<()> {
+    let mut stdout = io::stdout().lock();
+    if json {
+        let serialized = serde_json::to_string_pretty(result).map_err(io::Error::other)?;
+        writeln!(stdout, "{serialized}")?;
+        return stdout.flush();
+    }
+
+    let color = should_use_color(stdout.is_terminal());
+    let op_label = match result.operation_kind {
+        OperationKind::Restore => "Restauración selectiva aplicada",
+        OperationKind::PartialRevert => "Reversión parcial aplicada",
+    };
+    let title = style(op_label, "1;32", color);
+    writeln!(stdout, "{title}")?;
+    writeln!(stdout, "  Commit:      {}", result.commit_hash)?;
+    writeln!(
+        stdout,
+        "  Rama:        {}{}",
+        result.branch_name,
+        if result.created_branch {
+            " (nueva rama)"
+        } else {
+            ""
+        }
+    )?;
+    writeln!(stdout, "  Rutas:       {}", result.applied_paths.join(", "))?;
+    writeln!(stdout, "  Preview-ID:  {}", result.preview_id)?;
+
+    if verbose {
+        writeln!(stdout)?;
+        writeln!(stdout, "Mensaje de commit:")?;
+        for line in result.commit_message.lines() {
+            writeln!(stdout, "  {line}")?;
+        }
+    }
+
+    stdout.flush()
+}
+
+const fn warning_code_label(code: PreviewWarningCode) -> &'static str {
+    match code {
+        PreviewWarningCode::DirtyWorktree => "DirtyWorktree",
+        PreviewWarningCode::RenameDetected => "RenameDetected",
+        PreviewWarningCode::RelatedTestsLikely => "RelatedTestsLikely",
+        PreviewWarningCode::ConflictDetected => "ConflictDetected",
+        PreviewWarningCode::NoChanges => "NoChanges",
+    }
 }
 
 #[cfg(test)]
