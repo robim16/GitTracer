@@ -7,6 +7,15 @@ use thiserror::Error;
 
 use crate::version::CORE_API_VERSION;
 
+/// Candidate commit returned inside [`CoreError::AmbiguousDate`] when a date-only selector
+/// matches multiple commits in the same UTC day for a file's lineage.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AmbiguousDateCandidate {
+    pub commit_hash: String,
+    pub timestamp_utc: String,
+    pub message_subject: String,
+}
+
 /// Detailed vector space mismatch metadata boxed to keep [`CoreError`] small on the stack.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VectorIndexMismatch {
@@ -136,6 +145,32 @@ pub enum CoreError {
         to: Option<String>,
         reason: String,
     },
+
+    /// A date-only selector (`YYYY-MM-DD`) matched two or more commits on the file lineage that day.
+    #[error(
+        "La fecha '{date}' es ambigua para '{path}': hay {} commits candidatos. Especifica un hash o timestamp exacto.",
+        candidates.len()
+    )]
+    AmbiguousDate {
+        path: String,
+        date: String,
+        candidates: Vec<AmbiguousDateCandidate>,
+    },
+
+    /// Applying a mutation was blocked because one or more target paths have uncommitted changes or index conflicts.
+    #[error("El working tree tiene cambios sin commitear o conflictos en las rutas objetivo ({}): {reason}", paths.join(", "))]
+    DirtyWorktree { paths: Vec<String>, reason: String },
+
+    /// The supplied `preview_id` exceeded its expiration timestamp (`expires_at_utc`).
+    #[error("El preview '{preview_id}' expiró en '{expires_at_utc}'. Genera un nuevo preview antes de aplicar.")]
+    PreviewExpired {
+        preview_id: String,
+        expires_at_utc: String,
+    },
+
+    /// Applying a preview was rejected during revalidation or conflict checking without mutating the repository.
+    #[error("No se pudo aplicar el preview '{preview_id}': {reason}")]
+    ApplyRejected { preview_id: String, reason: String },
 }
 
 /// Machine-readable JSON error envelope emitted by Core IPC boundaries and CLI `--json` errors.
@@ -200,6 +235,10 @@ impl CoreError {
             Self::VectorIndexIncompatible(..) => "VectorIndexIncompatible",
             Self::InvalidQuery { .. } => "InvalidQuery",
             Self::InvalidDateRange { .. } => "InvalidDateRange",
+            Self::AmbiguousDate { .. } => "AmbiguousDate",
+            Self::DirtyWorktree { .. } => "DirtyWorktree",
+            Self::PreviewExpired { .. } => "PreviewExpired",
+            Self::ApplyRejected { .. } => "ApplyRejected",
         }
     }
 
@@ -267,6 +306,30 @@ impl CoreError {
             Self::InvalidDateRange { from, to, reason } => Some(json!({
                 "from": from,
                 "to": to,
+                "reason": reason
+            })),
+            Self::AmbiguousDate {
+                path,
+                date,
+                candidates,
+            } => Some(json!({
+                "path": path,
+                "date": date,
+                "candidates": candidates
+            })),
+            Self::DirtyWorktree { paths, reason } => Some(json!({
+                "paths": paths,
+                "reason": reason
+            })),
+            Self::PreviewExpired {
+                preview_id,
+                expires_at_utc,
+            } => Some(json!({
+                "preview_id": preview_id,
+                "expires_at_utc": expires_at_utc
+            })),
+            Self::ApplyRejected { preview_id, reason } => Some(json!({
+                "preview_id": preview_id,
                 "reason": reason
             })),
         };
