@@ -110,7 +110,10 @@ fn full_and_incremental_embedding_pipeline_is_idempotent_and_uses_cache() {
 
     let vstatus = embedding_status(&fixture.repo_path).expect("embedding status");
     assert!(vstatus.db_exists);
-    assert_eq!(vstatus.schema_version, Some(4));
+    assert_eq!(
+        vstatus.schema_version,
+        Some(gittracer_core::CURRENT_SCHEMA_VERSION)
+    );
     assert!(vstatus.embeddings_count >= 6); // 3 commit messages + 3 diff summaries
     assert_eq!(vstatus.pending_embeddings_count, 0);
 

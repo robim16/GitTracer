@@ -101,7 +101,7 @@ fn with_renames_tracks_chain_delete_recreate_copy_and_is_deterministic() {
     let (conn, version) = open_read_only_if_exists(&db_path)
         .expect("open db")
         .expect("db exists");
-    assert_eq!(version, 4);
+    assert_eq!(version, gittracer_core::CURRENT_SCHEMA_VERSION);
 
     // 1. Rename chain A -> B -> C shares a single file_id and 3 intervals in file_path_history
     let mut chain_ids: Vec<String> = Vec::new();

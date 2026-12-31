@@ -645,7 +645,7 @@ fn cli_index_full_incremental_status_and_stale_recovery_work_end_to_end() {
     assert!(recover.stderr.is_empty());
     let recover_txt = String::from_utf8(recover.stdout).expect("utf8");
     assert!(recover_txt.contains("Indexación completada"));
-    assert!(recover_txt.contains("Versión de esquema: v4"));
+    assert!(recover_txt.contains("Versión de esquema: v5"));
 
     let _ = git_before;
     assert!(!repo_path.join(".git").join("index.db").exists());
