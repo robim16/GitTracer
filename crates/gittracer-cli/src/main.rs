@@ -19,9 +19,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use clap::error::ErrorKind;
 use clap::Parser;
 use gittracer_core::{
-    explain_query, file_history, index_status, open_repo, reindex, repo_status, wait_for_index_job,
-    CoreError, IndexJobHandle, IndexJobStatus, IndexMode, IndexState, RetrievalFilters,
-    RetrievalIndexState, CORE_API_VERSION,
+    apply_partial_revert, apply_restore, explain_query, file_history, index_status, open_repo,
+    parse_restore_target, preview_partial_revert, preview_restore_file, reindex, repo_status,
+    wait_for_index_job, ApplyOptions, CoreError, IndexJobHandle, IndexJobStatus, IndexMode,
+    IndexState, RetrievalFilters, RetrievalIndexState, CORE_API_VERSION,
 };
 use serde::{Deserialize, Serialize};
 
@@ -56,7 +57,7 @@ fn main() -> ExitCode {
     let Some(command) = cli.command else {
         output::write_cli_error(
             "CliUsageError",
-            "Se requiere un subcomando ('open', 'status', 'index', 'history' o 'explain'). Ejecuta 'gittracer --help' para más información.",
+            "Se requiere un subcomando ('open', 'status', 'index', 'history', 'explain', 'restore' o 'revert-partial'). Ejecuta 'gittracer --help' para más información.",
             cli.json,
         );
         return exit_code(exit_codes::EXIT_USAGE_OR_VALIDATION);
@@ -89,6 +90,54 @@ fn main() -> ExitCode {
                 to,
                 limit,
             },
+            cli.json,
+            cli.verbose,
+        ),
+        Commands::Restore {
+            path,
+            to,
+            preview,
+            apply,
+            preview_id,
+            message,
+            create_branch,
+            yes,
+        } => run_restore(
+            cli.repo,
+            &path,
+            &to,
+            preview,
+            apply,
+            preview_id,
+            ApplyOptions {
+                create_branch,
+                message,
+            },
+            yes,
+            cli.json,
+            cli.verbose,
+        ),
+        Commands::RevertPartial {
+            commit,
+            paths,
+            preview,
+            apply,
+            preview_id,
+            message,
+            create_branch,
+            yes,
+        } => run_revert_partial(
+            cli.repo,
+            &commit,
+            &paths,
+            preview,
+            apply,
+            preview_id,
+            ApplyOptions {
+                create_branch,
+                message,
+            },
+            yes,
             cli.json,
             cli.verbose,
         ),
@@ -161,6 +210,132 @@ fn run_explain(
             }
             output::write_explain_success(&result, json, verbose)
         },
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_restore(
+    repo_flag: Option<PathBuf>,
+    file_path: &str,
+    to: &str,
+    preview_flag: bool,
+    apply_flag: bool,
+    preview_id: Option<String>,
+    options: ApplyOptions,
+    _yes_flag: bool,
+    json: bool,
+    verbose: bool,
+) -> ExitCode {
+    let target = repo_flag.unwrap_or_else(|| PathBuf::from("."));
+
+    // `--preview` is default; `--yes` alone never skips preview or mutates.
+    if apply_flag && !preview_flag {
+        if let Some(pid) = preview_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return handle_core_result(apply_restore(&target, pid, &options), json, |result| {
+                output::write_apply_result(&result, json, verbose)
+            });
+        }
+
+        // `--apply` without `--preview-id`: print preview without mutating and exit with code 3.
+        let restore_target = match parse_restore_target(to) {
+            Ok(parsed) => parsed,
+            Err(err) => {
+                output::write_core_error(&err, json);
+                return exit_code(exit_codes::exit_code_for_core_error(&err));
+            }
+        };
+        return match preview_restore_file(&target, file_path, &restore_target) {
+            Ok(preview) => {
+                let _ = output::write_diff_preview(&preview, json, verbose);
+                output::write_cli_error(
+                    "PreviewRequired",
+                    &format!(
+                        "Se requiere '--preview-id {}' junto a '--apply'. No se modificó el repositorio.",
+                        preview.preview_id
+                    ),
+                    json,
+                );
+                exit_code(exit_codes::EXIT_PREVIEW_REQUIRED_OR_REJECTED)
+            }
+            Err(err) => {
+                output::write_core_error(&err, json);
+                exit_code(exit_codes::exit_code_for_core_error(&err))
+            }
+        };
+    }
+
+    let restore_target = match parse_restore_target(to) {
+        Ok(parsed) => parsed,
+        Err(err) => {
+            output::write_core_error(&err, json);
+            return exit_code(exit_codes::exit_code_for_core_error(&err));
+        }
+    };
+    handle_core_result(
+        preview_restore_file(&target, file_path, &restore_target),
+        json,
+        |preview| output::write_diff_preview(&preview, json, verbose),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_revert_partial(
+    repo_flag: Option<PathBuf>,
+    commit: &str,
+    paths: &[String],
+    preview_flag: bool,
+    apply_flag: bool,
+    preview_id: Option<String>,
+    options: ApplyOptions,
+    _yes_flag: bool,
+    json: bool,
+    verbose: bool,
+) -> ExitCode {
+    let target = repo_flag.unwrap_or_else(|| PathBuf::from("."));
+
+    // `--preview` is default; `--yes` alone never skips preview or mutates.
+    if apply_flag && !preview_flag {
+        if let Some(pid) = preview_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return handle_core_result(
+                apply_partial_revert(&target, pid, &options),
+                json,
+                |result| output::write_apply_result(&result, json, verbose),
+            );
+        }
+
+        // `--apply` without `--preview-id`: print preview without mutating and exit with code 3.
+        return match preview_partial_revert(&target, commit, paths) {
+            Ok(preview) => {
+                let _ = output::write_diff_preview(&preview, json, verbose);
+                output::write_cli_error(
+                    "PreviewRequired",
+                    &format!(
+                        "Se requiere '--preview-id {}' junto a '--apply'. No se modificó el repositorio.",
+                        preview.preview_id
+                    ),
+                    json,
+                );
+                exit_code(exit_codes::EXIT_PREVIEW_REQUIRED_OR_REJECTED)
+            }
+            Err(err) => {
+                output::write_core_error(&err, json);
+                exit_code(exit_codes::exit_code_for_core_error(&err))
+            }
+        };
+    }
+
+    handle_core_result(
+        preview_partial_revert(&target, commit, paths),
+        json,
+        |preview| output::write_diff_preview(&preview, json, verbose),
     )
 }
 

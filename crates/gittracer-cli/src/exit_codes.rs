@@ -9,8 +9,7 @@ pub const EXIT_USAGE_OR_VALIDATION: i32 = 1;
 /// Exit code when no Git repository is found or repository type is unsupported (e.g. bare).
 pub const EXIT_NOT_FOUND_OR_UNSUPPORTED: i32 = 2;
 
-/// Exit code reserved for future `preview` / `apply` mutations (`SPEC-006`).
-#[allow(dead_code)]
+/// Exit code for preview required, dirty worktree on apply, expired preview, or rejected apply (`SPEC-006`).
 pub const EXIT_PREVIEW_REQUIRED_OR_REJECTED: i32 = 3;
 
 /// Exit code for internal Core/Git errors or OS permission/I/O failures.
@@ -24,6 +23,7 @@ pub const fn exit_code_for_core_error(err: &CoreError) -> i32 {
         | CoreError::InvalidCommitHash { .. }
         | CoreError::InvalidQuery { .. }
         | CoreError::InvalidDateRange { .. }
+        | CoreError::AmbiguousDate { .. }
         | CoreError::StaleIndexRequiresFull { .. }
         | CoreError::IndexJobInProgress { .. }
         | CoreError::EmbeddingProviderNotConfigured { .. }
@@ -35,6 +35,9 @@ pub const fn exit_code_for_core_error(err: &CoreError) -> i32 {
         | CoreError::CommitNotFound { .. }
         | CoreError::IndexJobNotFound { .. }
         | CoreError::VectorIndexIncompatible(..) => EXIT_NOT_FOUND_OR_UNSUPPORTED,
+        CoreError::DirtyWorktree { .. }
+        | CoreError::PreviewExpired { .. }
+        | CoreError::ApplyRejected { .. } => EXIT_PREVIEW_REQUIRED_OR_REJECTED,
         CoreError::PermissionDenied { .. }
         | CoreError::IoError { .. }
         | CoreError::GitError { .. }
@@ -51,7 +54,7 @@ mod tests {
 
     use super::{
         exit_code_for_core_error, EXIT_INTERNAL_CORE_OR_IO, EXIT_NOT_FOUND_OR_UNSUPPORTED,
-        EXIT_USAGE_OR_VALIDATION,
+        EXIT_PREVIEW_REQUIRED_OR_REJECTED, EXIT_USAGE_OR_VALIDATION,
     };
 
     #[test]
@@ -166,6 +169,35 @@ mod tests {
                 message: "err".into(),
             }),
             EXIT_INTERNAL_CORE_OR_IO
+        );
+        assert_eq!(
+            exit_code_for_core_error(&CoreError::AmbiguousDate {
+                path: "src/a.txt".into(),
+                date: "2026-03-01".into(),
+                candidates: vec![],
+            }),
+            EXIT_USAGE_OR_VALIDATION
+        );
+        assert_eq!(
+            exit_code_for_core_error(&CoreError::DirtyWorktree {
+                paths: vec!["src/a.txt".into()],
+                reason: "sucio".into(),
+            }),
+            EXIT_PREVIEW_REQUIRED_OR_REJECTED
+        );
+        assert_eq!(
+            exit_code_for_core_error(&CoreError::PreviewExpired {
+                preview_id: "prv-1".into(),
+                expires_at_utc: "2026-03-01T00:00:00Z".into(),
+            }),
+            EXIT_PREVIEW_REQUIRED_OR_REJECTED
+        );
+        assert_eq!(
+            exit_code_for_core_error(&CoreError::ApplyRejected {
+                preview_id: "prv-1".into(),
+                reason: "HEAD cambió".into(),
+            }),
+            EXIT_PREVIEW_REQUIRED_OR_REJECTED
         );
     }
 }
