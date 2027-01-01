@@ -19,10 +19,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use clap::error::ErrorKind;
 use clap::Parser;
 use gittracer_core::{
-    apply_partial_revert, apply_restore, explain_query, file_history, index_status, open_repo,
-    parse_restore_target, preview_partial_revert, preview_restore_file, reindex, repo_status,
-    wait_for_index_job, ApplyOptions, CoreError, IndexJobHandle, IndexJobStatus, IndexMode,
-    IndexState, RetrievalFilters, RetrievalIndexState, CORE_API_VERSION,
+    apply_partial_revert, apply_restore, explain_query, file_history, index_status, list_modules,
+    module_evolution, open_repo, ownership_stats, parse_restore_target, preview_partial_revert,
+    preview_restore_file, reindex, repo_status, wait_for_index_job, ApplyOptions, CoreError,
+    IndexJobHandle, IndexJobStatus, IndexMode, IndexState, OwnershipTarget, RetrievalFilters,
+    RetrievalIndexState, CORE_API_VERSION,
 };
 use serde::{Deserialize, Serialize};
 
@@ -57,7 +58,7 @@ fn main() -> ExitCode {
     let Some(command) = cli.command else {
         output::write_cli_error(
             "CliUsageError",
-            "Se requiere un subcomando ('open', 'status', 'index', 'history', 'explain', 'restore' o 'revert-partial'). Ejecuta 'gittracer --help' para más información.",
+            "Se requiere un subcomando ('open', 'status', 'index', 'history', 'explain', 'module', 'restore' o 'revert-partial'). Ejecuta 'gittracer --help' para más información.",
             cli.json,
         );
         return exit_code(exit_codes::EXIT_USAGE_OR_VALIDATION);
@@ -141,10 +142,84 @@ fn main() -> ExitCode {
             cli.json,
             cli.verbose,
         ),
+        Commands::Module {
+            name,
+            list,
+            from,
+            to,
+        } => run_module(cli.repo, name, list, from, to, cli.json, cli.verbose),
         Commands::InternalIndexWorker { full, handshake } => {
             run_internal_worker(cli.repo, full, &handshake)
         }
     }
+}
+
+fn run_module(
+    repo_flag: Option<PathBuf>,
+    name: Option<String>,
+    list: bool,
+    from: Option<String>,
+    to: Option<String>,
+    json: bool,
+    verbose: bool,
+) -> ExitCode {
+    let target = repo_flag.unwrap_or_else(|| PathBuf::from("."));
+
+    if list && name.is_some() {
+        output::write_cli_error(
+            "CliUsageError",
+            "Los argumentos '--list' y '<NAME>' son mutuamente excluyentes.",
+            json,
+        );
+        return exit_code(exit_codes::EXIT_USAGE_OR_VALIDATION);
+    }
+    if list && (from.is_some() || to.is_some()) {
+        output::write_cli_error(
+            "CliUsageError",
+            "Los flags '--from' y '--to' solo se pueden usar junto con un nombre de módulo '<NAME>'.",
+            json,
+        );
+        return exit_code(exit_codes::EXIT_USAGE_OR_VALIDATION);
+    }
+
+    if list {
+        return handle_core_result(list_modules(&target), json, |modules| {
+            output::write_module_list_success(CORE_API_VERSION, &modules, json, verbose)
+        });
+    }
+
+    let Some(module_name) = name else {
+        output::write_cli_error(
+            "CliUsageError",
+            "Debes indicar un nombre de módulo '<NAME>' o usar '--list' para listar los disponibles.",
+            json,
+        );
+        return exit_code(exit_codes::EXIT_USAGE_OR_VALIDATION);
+    };
+
+    let evolution = match module_evolution(&target, &module_name, from.as_deref(), to.as_deref()) {
+        Ok(ev) => ev,
+        Err(err) => {
+            output::write_core_error(&err, json);
+            return exit_code(exit_codes::exit_code_for_core_error(&err));
+        }
+    };
+    let ownership = match ownership_stats(
+        &target,
+        OwnershipTarget::Module(module_name),
+        from.as_deref(),
+        to.as_deref(),
+    ) {
+        Ok(ow) => ow,
+        Err(err) => {
+            output::write_core_error(&err, json);
+            return exit_code(exit_codes::exit_code_for_core_error(&err));
+        }
+    };
+
+    handle_core_result(Ok((evolution, ownership)), json, |(ev, ow)| {
+        output::write_module_detail_success(&ev, &ow, json, verbose)
+    })
 }
 
 fn run_open(
