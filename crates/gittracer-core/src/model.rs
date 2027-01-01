@@ -921,3 +921,74 @@ pub struct OwnershipSummary {
     pub total_file_touches: u64,
     pub authors: Vec<OwnershipEntry>,
 }
+
+/// Summary descriptor of an indexed file lineage returned by [`crate::list_indexed_files`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IndexedFileSummary {
+    pub file_id: String,
+    pub current_path: String,
+    pub is_deleted: bool,
+    pub last_commit_hash: String,
+}
+
+/// Kind of line inside a structured [`DiffHunk`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiffLineKind {
+    Context,
+    Addition,
+    Deletion,
+    Header,
+}
+
+/// Single line inside a structured [`DiffHunk`] rendered by `DiffPane`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiffLine {
+    pub kind: DiffLineKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub old_lineno: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub new_lineno: Option<u32>,
+    pub content: String,
+}
+
+/// Structured diff hunk inside a [`DiffFileEntry`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiffHunk {
+    pub header: String,
+    pub old_start: u32,
+    pub old_lines: u32,
+    pub new_start: u32,
+    pub new_lines: u32,
+    pub lines: Vec<DiffLine>,
+}
+
+/// Per-file structured diff entry returned by [`crate::commit_diff`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiffFileEntry {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub old_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub new_path: Option<String>,
+    pub change_type: ChangeType,
+    pub additions: u64,
+    pub deletions: u64,
+    pub is_binary: bool,
+    pub hunks: Vec<DiffHunk>,
+}
+
+/// Structured read-only commit diff returned by [`crate::commit_diff`] for `DiffPane`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommitDiff {
+    pub api_version: String,
+    pub repo_id: String,
+    pub commit_hash: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_hash: Option<String>,
+    pub is_merge: bool,
+    pub total_additions: u64,
+    pub total_deletions: u64,
+    pub total_lines: u64,
+    pub total_bytes: u64,
+    pub files: Vec<DiffFileEntry>,
+}

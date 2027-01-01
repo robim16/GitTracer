@@ -28,15 +28,16 @@ pub use indexer::diff_summary::{
 pub use indexer::walker::DEFAULT_RENAME_THRESHOLD;
 pub use indexer::{get_index_job, index_status, reindex, remove_repo_index, wait_for_index_job};
 pub use model::{
-    ApplyOptions, ApplyResult, ChangeType, CommitFileSummary, CommitSummary, ConfidenceLevel,
-    DiffPreview, DiffPreviewStats, DiffSummaryLimits, EmbeddingObjectType, EmbeddingStats,
-    Evidence, EvidenceGranularity, EvidenceSource, FileDiff, FileHistoryEntry, FileHistoryResult,
+    ApplyOptions, ApplyResult, ChangeType, CommitDiff, CommitFileSummary, CommitSummary,
+    ConfidenceLevel, DiffFileEntry, DiffHunk, DiffLine, DiffLineKind, DiffPreview,
+    DiffPreviewStats, DiffSummaryLimits, EmbeddingObjectType, EmbeddingStats, Evidence,
+    EvidenceGranularity, EvidenceSource, FileDiff, FileHistoryEntry, FileHistoryResult,
     FileTargetSnapshot, HeadCommit, IndexJobHandle, IndexJobInfo, IndexJobStatus, IndexMode,
-    IndexState, IndexStatus, LocalRepoWorkspace, ModuleClusterSummary, ModuleCommitEntry,
-    ModuleConfig, ModuleEvolution, ModuleRule, ModuleSource, ModuleSummary, OperationKind,
-    OwnershipEntry, OwnershipSummary, OwnershipTarget, PartialScores, PreviewSnapshot,
-    PreviewStatus, PreviewWarning, PreviewWarningCode, RelatedCommit, RelatedTarget,
-    RemoveRepoIndexResult, RepoHandle, RepoStatus, RestoreTarget, RetrievalFilters,
+    IndexState, IndexStatus, IndexedFileSummary, LocalRepoWorkspace, ModuleClusterSummary,
+    ModuleCommitEntry, ModuleConfig, ModuleEvolution, ModuleRule, ModuleSource, ModuleSummary,
+    OperationKind, OwnershipEntry, OwnershipSummary, OwnershipTarget, PartialScores,
+    PreviewSnapshot, PreviewStatus, PreviewWarning, PreviewWarningCode, RelatedCommit,
+    RelatedTarget, RemoveRepoIndexResult, RepoHandle, RepoStatus, RestoreTarget, RetrievalFilters,
     RetrievalIndexState, RetrievalResult, RetrievalStatus, SignalWeights, StaleReason,
     VectorIndexMeta, VectorIndexStatus, VectorRecord, VectorSearchHit, WorktreeEntry,
     WorktreeEntryKind, WorktreeSummary, CONFIDENCE_HIGH_THRESHOLD, CONFIDENCE_MEDIUM_THRESHOLD,
@@ -56,7 +57,7 @@ pub use mutation::{
     preview_partial_revert, preview_partial_revert_with_clock, preview_restore_file,
     preview_restore_file_with_clock,
 };
-pub use query::{commit_summary, file_history};
+pub use query::{commit_diff, commit_summary, file_history, list_indexed_files};
 pub use repo::{open_repo, repo_status};
 pub use retrieval::{
     explain_query, explain_query_with_provider, related_commits, related_commits_with_provider,

@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::error::CoreError;
-use crate::model::{ChangeType, CommitFileSummary, FileHistoryEntry};
+use crate::model::{ChangeType, CommitFileSummary, FileHistoryEntry, IndexedFileSummary};
 
 /// Resolved file metadata returned by lineage lookup.
 #[derive(Debug, Clone)]
@@ -825,6 +825,50 @@ pub fn resolve_commit_hash_strict(
             reason: "El prefijo de hash es ambiguo y coincide con múltiples commits.".to_owned(),
         }),
     }
+}
+
+/// Lists all indexed file lineages stored in `files` ordered deterministically by
+/// `is_deleted ASC, current_path ASC, file_id ASC`.
+pub fn query_indexed_files(
+    conn: &Connection,
+    repo_id: &str,
+    schema_version: u32,
+) -> Result<Vec<IndexedFileSummary>, CoreError> {
+    let sql = if schema_version >= 3 {
+        r#"
+        SELECT file_id, current_path, is_deleted, last_seen_commit
+        FROM files
+        WHERE repo_id = ?1
+        ORDER BY is_deleted ASC, current_path ASC, file_id ASC;
+        "#
+    } else {
+        r#"
+        SELECT file_id, current_path, 0, last_seen_commit
+        FROM files
+        WHERE repo_id = ?1
+        ORDER BY current_path ASC, file_id ASC;
+        "#
+    };
+
+    let mut stmt = conn
+        .prepare(sql)
+        .map_err(|err| io_err("prepare_list_indexed_files", err))?;
+    let rows = stmt
+        .query_map([repo_id], |row| {
+            Ok(IndexedFileSummary {
+                file_id: row.get(0)?,
+                current_path: row.get(1)?,
+                is_deleted: row.get::<_, i64>(2)? != 0,
+                last_commit_hash: row.get(3)?,
+            })
+        })
+        .map_err(|err| io_err("query_list_indexed_files", err))?;
+
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row.map_err(|err| io_err("read_indexed_file_row", err))?);
+    }
+    Ok(out)
 }
 
 fn io_err(operation: &str, err: rusqlite::Error) -> CoreError {
