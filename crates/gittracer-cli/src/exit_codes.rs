@@ -27,14 +27,16 @@ pub const fn exit_code_for_core_error(err: &CoreError) -> i32 {
         | CoreError::StaleIndexRequiresFull { .. }
         | CoreError::IndexJobInProgress { .. }
         | CoreError::EmbeddingProviderNotConfigured { .. }
-        | CoreError::EmbeddingDimensionMismatch { .. } => EXIT_USAGE_OR_VALIDATION,
+        | CoreError::EmbeddingDimensionMismatch { .. }
+        | CoreError::InvalidModuleConfig { .. } => EXIT_USAGE_OR_VALIDATION,
         CoreError::RepoNotFound { .. }
         | CoreError::BareRepositoryUnsupported { .. }
         | CoreError::NotIndexed { .. }
         | CoreError::PathNotFound { .. }
         | CoreError::CommitNotFound { .. }
         | CoreError::IndexJobNotFound { .. }
-        | CoreError::VectorIndexIncompatible(..) => EXIT_NOT_FOUND_OR_UNSUPPORTED,
+        | CoreError::VectorIndexIncompatible(..)
+        | CoreError::ModuleNotFound { .. } => EXIT_NOT_FOUND_OR_UNSUPPORTED,
         CoreError::DirtyWorktree { .. }
         | CoreError::PreviewExpired { .. }
         | CoreError::ApplyRejected { .. } => EXIT_PREVIEW_REQUIRED_OR_REJECTED,
@@ -198,6 +200,19 @@ mod tests {
                 reason: "HEAD cambió".into(),
             }),
             EXIT_PREVIEW_REQUIRED_OR_REJECTED
+        );
+        assert_eq!(
+            exit_code_for_core_error(&CoreError::ModuleNotFound {
+                module: "crates/missing".into(),
+            }),
+            EXIT_NOT_FOUND_OR_UNSUPPORTED
+        );
+        assert_eq!(
+            exit_code_for_core_error(&CoreError::InvalidModuleConfig {
+                path: "modules.json".into(),
+                reason: "prefijo vacío".into(),
+            }),
+            EXIT_USAGE_OR_VALIDATION
         );
     }
 }

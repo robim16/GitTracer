@@ -7,7 +7,7 @@ use crate::normalize::host_path_to_string;
 use crate::time_utc::now_utc_iso8601;
 
 /// Highest SQLite schema version supported by this build of `gittracer-core`.
-pub const CURRENT_SCHEMA_VERSION: u32 = 5;
+pub const CURRENT_SCHEMA_VERSION: u32 = 6;
 
 const MIGRATION_V1_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -213,6 +213,62 @@ CREATE INDEX IF NOT EXISTS idx_pending_previews_repo_status
 UPDATE repositories SET index_version = 5;
 "#;
 
+const MIGRATION_V6_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS module_index_meta (
+    repo_id TEXT PRIMARY KEY REFERENCES repositories(id) ON DELETE CASCADE,
+    rules_fingerprint TEXT NOT NULL,
+    heuristic_version INTEGER NOT NULL CHECK (heuristic_version >= 1),
+    config_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS modules (
+    module_id TEXT PRIMARY KEY,
+    repo_id TEXT NOT NULL REFERENCES repositories(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    path_prefix TEXT NOT NULL,
+    is_root INTEGER NOT NULL DEFAULT 0 CHECK (is_root IN (0, 1)),
+    source TEXT NOT NULL CHECK (source IN ('explicit', 'heuristic', 'root')),
+    UNIQUE (repo_id, name)
+);
+
+CREATE TABLE IF NOT EXISTS commit_modules (
+    commit_hash TEXT NOT NULL REFERENCES commits(hash) ON DELETE CASCADE,
+    module_id TEXT NOT NULL REFERENCES modules(module_id) ON DELETE CASCADE,
+    PRIMARY KEY (commit_hash, module_id)
+);
+
+CREATE TABLE IF NOT EXISTS clusters (
+    cluster_id TEXT PRIMARY KEY,
+    repo_id TEXT NOT NULL REFERENCES repositories(id) ON DELETE CASCADE,
+    module_id TEXT NOT NULL REFERENCES modules(module_id) ON DELETE CASCADE,
+    label TEXT NOT NULL,
+    window_days INTEGER NOT NULL CHECK (window_days >= 1),
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS cluster_members (
+    cluster_id TEXT NOT NULL REFERENCES clusters(cluster_id) ON DELETE CASCADE,
+    commit_hash TEXT NOT NULL REFERENCES commits(hash) ON DELETE CASCADE,
+    score REAL NOT NULL CHECK (score >= 0.0 AND score <= 1.0),
+    PRIMARY KEY (cluster_id, commit_hash)
+);
+
+CREATE INDEX IF NOT EXISTS idx_modules_repo_name
+    ON modules(repo_id, name);
+
+CREATE INDEX IF NOT EXISTS idx_commit_modules_module
+    ON commit_modules(module_id, commit_hash);
+
+CREATE INDEX IF NOT EXISTS idx_clusters_repo_module
+    ON clusters(repo_id, module_id);
+
+CREATE INDEX IF NOT EXISTS idx_cluster_members_commit
+    ON cluster_members(commit_hash);
+
+UPDATE repositories SET index_version = 6;
+"#;
+
 /// Validates structural integrity (`PRAGMA quick_check(1)` without running `VACUUM` or `ANALYZE`)
 /// and returns the detected schema version (`0` for a brand-new empty SQLite database).
 pub fn inspect_schema_version(conn: &Connection, db_path: &Path) -> Result<u32, CoreError> {
@@ -353,6 +409,7 @@ fn apply_single_migration(
         3 => ("003_file_lineage_and_renames", MIGRATION_V3_SQL, true),
         4 => ("004_embeddings_and_vector_cache", MIGRATION_V4_SQL, false),
         5 => ("005_pending_previews", MIGRATION_V5_SQL, false),
+        6 => ("006_modules_and_clusters", MIGRATION_V6_SQL, false),
         _ => {
             return Err(CoreError::UnsupportedSchemaVersion {
                 db_path: db_display.to_owned(),
@@ -424,7 +481,26 @@ fn verify_required_tables(
     db_display: &str,
     version: u32,
 ) -> Result<(), CoreError> {
-    let required: &[&str] = if version >= 5 {
+    let required: &[&str] = if version >= 6 {
+        &[
+            "schema_migrations",
+            "repositories",
+            "commits",
+            "files",
+            "commit_files",
+            "index_jobs",
+            "file_path_history",
+            "vector_index_meta",
+            "embeddings",
+            "embedding_cache",
+            "pending_previews",
+            "module_index_meta",
+            "modules",
+            "commit_modules",
+            "clusters",
+            "cluster_members",
+        ]
+    } else if version >= 5 {
         &[
             "schema_migrations",
             "repositories",

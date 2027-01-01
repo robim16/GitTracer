@@ -16,9 +16,10 @@
 __pycache__/
 *.py[cod]
 
-# Rust / Cargo
+# Rust / Cargo / Tauri generated schemas
 target/
 **/*.rs.bk
+crates/*/gen/
 
 # Node / TypeScript / Svelte / Vite
 node_modules/

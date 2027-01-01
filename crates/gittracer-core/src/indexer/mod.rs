@@ -14,6 +14,9 @@ use crate::data_dir::{
     read_workspace_initialized, remove_repo_data_dir, resolve_index_db_path, resolve_repo_data_dir,
     upsert_workspace_meta,
 };
+use crate::db::module_repo::{
+    index_modules_incremental, read_module_index_meta, rebuild_modules_and_clusters,
+};
 use crate::db::{
     ensure_repository_row, finish_job_failed, get_job_by_id, insert_job_running,
     mark_job_completed, open_read_only_if_exists, open_read_write_and_migrate, read_db_summary,
@@ -25,6 +28,7 @@ use crate::model::{
     HeadCommit, IndexJobHandle, IndexJobInfo, IndexJobStatus, IndexMode, IndexState, IndexStatus,
     RemoveRepoIndexResult, StaleReason,
 };
+use crate::modules::{load_effective_module_rules, EffectiveModuleRules};
 use crate::normalize::host_path_to_string;
 use crate::repo::{discover_non_bare_repo, map_git_error, read_head_state, DiscoveredRepo};
 use crate::time_utc::now_utc_iso8601;
@@ -108,6 +112,8 @@ pub fn reindex(path: &Path, mode: IndexMode) -> Result<IndexJobHandle, CoreError
     }
 
     let db_path = resolve_index_db_path(&repo_id)?;
+    // Fail fast on malformed modules.json before creating or mutating any index job.
+    let module_rules = load_effective_module_rules(&repo_id)?;
     let mut base_commit_for_incremental: Option<String> = None;
 
     if mode == IndexMode::Incremental {
@@ -132,6 +138,17 @@ pub fn reindex(path: &Path, mode: IndexMode) -> Result<IndexJobHandle, CoreError
                 repo_id,
                 reason: stale_reason_message(ancestry.stale_reason).to_owned(),
             });
+        }
+        if version >= 6 {
+            let stored_meta = read_module_index_meta(&ro_conn, &repo_id)?;
+            if let Some(meta) = stored_meta {
+                if meta.rules_fingerprint != module_rules.rules_fingerprint {
+                    return Err(CoreError::StaleIndexRequiresFull {
+                        repo_id,
+                        reason: "las reglas de módulos cambiaron desde la última indexación. Ejecuta 'gittracer index --full'".to_owned(),
+                    });
+                }
+            }
         }
         base_commit_for_incremental = summary.last_indexed_commit;
     }
@@ -181,6 +198,7 @@ pub fn reindex(path: &Path, mode: IndexMode) -> Result<IndexJobHandle, CoreError
     let db_path_bg = db_path.clone();
     let repo_id_bg = repo_id.clone();
     let job_id_bg = job_id.clone();
+    let module_rules_bg = module_rules;
 
     thread::Builder::new()
         .name(format!("gittracer-idx-{job_id}"))
@@ -193,6 +211,7 @@ pub fn reindex(path: &Path, mode: IndexMode) -> Result<IndexJobHandle, CoreError
                 &job_id_bg,
                 mode,
                 base_commit_for_incremental.as_deref(),
+                &module_rules_bg,
             );
         })
         .map_err(|err| CoreError::IoError {
@@ -214,6 +233,7 @@ fn run_background_index_job(
     job_id: &str,
     mode: IndexMode,
     base_commit_for_incremental: Option<&str>,
+    module_rules: &EffectiveModuleRules,
 ) {
     let mut processed: u64 = 0;
     let mut total_opt: Option<u64> = None;
@@ -258,10 +278,14 @@ fn run_background_index_job(
                 },
                 &all_records,
             )?;
+
+            rebuild_modules_and_clusters(&mut conn, repo_id, module_rules, &interim_at)?;
         } else {
             let mut chunk: Vec<CommitWriteRecord> = Vec::with_capacity(COMMIT_CHUNK_SIZE);
+            let mut new_commit_hashes: Vec<String> = Vec::with_capacity(oids.len());
             for oid in oids {
                 let record = extract_commit_record(&repo, git_dir, oid)?;
+                new_commit_hashes.push(record.hash.clone());
                 chunk.push(record);
                 if chunk.len() >= COMMIT_CHUNK_SIZE {
                     processed += u64::try_from(chunk.len()).unwrap_or(0);
@@ -274,6 +298,20 @@ fn run_background_index_job(
                 processed += u64::try_from(chunk.len()).unwrap_or(0);
                 upsert_commit_chunk(&mut conn, repo_id, job_id, &chunk, processed, total)?;
                 chunk.clear();
+            }
+
+            let interim_at = now_utc_iso8601();
+            if read_module_index_meta(&conn, repo_id)?.is_none() {
+                // First indexing pass after upgrading from schema v1..v5: backfill modules once.
+                rebuild_modules_and_clusters(&mut conn, repo_id, module_rules, &interim_at)?;
+            } else {
+                index_modules_incremental(
+                    &mut conn,
+                    repo_id,
+                    &new_commit_hashes,
+                    module_rules,
+                    &interim_at,
+                )?;
             }
 
             set_last_indexed_commit(&conn, repo_id, head_hash.as_deref())?;

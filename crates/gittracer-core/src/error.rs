@@ -171,6 +171,14 @@ pub enum CoreError {
     /// Applying a preview was rejected during revalidation or conflict checking without mutating the repository.
     #[error("No se pudo aplicar el preview '{preview_id}': {reason}")]
     ApplyRejected { preview_id: String, reason: String },
+
+    /// The requested module name was not found in the local repository index.
+    #[error("No se encontró el módulo '{module}' en el índice local. Ejecuta 'gittracer module --list' para ver los disponibles.")]
+    ModuleNotFound { module: String },
+
+    /// The explicit module configuration file is malformed or violates naming/prefix rules.
+    #[error("Configuración de módulos inválida en '{path}': {reason}")]
+    InvalidModuleConfig { path: String, reason: String },
 }
 
 /// Machine-readable JSON error envelope emitted by Core IPC boundaries and CLI `--json` errors.
@@ -239,6 +247,8 @@ impl CoreError {
             Self::DirtyWorktree { .. } => "DirtyWorktree",
             Self::PreviewExpired { .. } => "PreviewExpired",
             Self::ApplyRejected { .. } => "ApplyRejected",
+            Self::ModuleNotFound { .. } => "ModuleNotFound",
+            Self::InvalidModuleConfig { .. } => "InvalidModuleConfig",
         }
     }
 
@@ -330,6 +340,11 @@ impl CoreError {
             })),
             Self::ApplyRejected { preview_id, reason } => Some(json!({
                 "preview_id": preview_id,
+                "reason": reason
+            })),
+            Self::ModuleNotFound { module } => Some(json!({ "module": module })),
+            Self::InvalidModuleConfig { path, reason } => Some(json!({
+                "path": path,
                 "reason": reason
             })),
         };
