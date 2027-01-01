@@ -1,4 +1,5 @@
 pub mod migrations;
+pub mod module_repo;
 pub mod preview_repo;
 pub mod queries;
 pub mod vector_repo;
