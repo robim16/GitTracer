@@ -748,3 +748,176 @@ pub struct PreviewSnapshot {
     pub target_spec: String,
     pub files: Vec<FileTargetSnapshot>,
 }
+
+/// Filename storing optional per-repository explicit module rules inside `<app_data_dir>/repos/<repo_id>/`.
+pub const MODULE_CONFIG_FILENAME: &str = "modules.json";
+
+/// Current ADR-03 heuristic version included in `rules_fingerprint`.
+pub const MODULE_HEURISTIC_VERSION: u32 = 1;
+
+/// Default container directory prefixes grouped at second path level by ADR-03.
+pub const DEFAULT_CONTAINER_PREFIXES: &[&str] = &["crates", "packages", "apps"];
+
+/// Default UTC time window in days used for basic commit clustering within a module (`SPEC-007`).
+pub const DEFAULT_CLUSTER_WINDOW_DAYS: u32 = 7;
+
+/// Origin of a module definition stored in `modules.source` (`data-model.md`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModuleSource {
+    Explicit,
+    Heuristic,
+    Root,
+}
+
+impl ModuleSource {
+    /// Stable SQL identifier for `modules.source`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Explicit => "explicit",
+            Self::Heuristic => "heuristic",
+            Self::Root => "root",
+        }
+    }
+
+    /// Parses a persisted SQL identifier into a [`ModuleSource`].
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "explicit" => Some(Self::Explicit),
+            "heuristic" => Some(Self::Heuristic),
+            "root" => Some(Self::Root),
+            _ => None,
+        }
+    }
+}
+
+/// Explicit prefix-to-module mapping rule loaded from `modules.json` (`ADR-03`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModuleRule {
+    pub name: String,
+    pub path_prefix: String,
+}
+
+fn default_container_prefixes() -> Vec<String> {
+    DEFAULT_CONTAINER_PREFIXES
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect()
+}
+
+fn default_cluster_window_days() -> u32 {
+    DEFAULT_CLUSTER_WINDOW_DAYS
+}
+
+/// Optional explicit module mapping configuration persisted locally per repository.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModuleConfig {
+    #[serde(default = "default_container_prefixes")]
+    pub container_prefixes: Vec<String>,
+    #[serde(default)]
+    pub rules: Vec<ModuleRule>,
+    #[serde(default = "default_cluster_window_days")]
+    pub cluster_window_days: u32,
+}
+
+impl Default for ModuleConfig {
+    fn default() -> Self {
+        Self {
+            container_prefixes: default_container_prefixes(),
+            rules: Vec::new(),
+            cluster_window_days: DEFAULT_CLUSTER_WINDOW_DAYS,
+        }
+    }
+}
+
+/// Summary descriptor returned by [`crate::list_modules`] and embedded in [`ModuleEvolution`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModuleSummary {
+    pub module_id: String,
+    pub name: String,
+    pub path_prefix: String,
+    pub is_root: bool,
+    pub source: ModuleSource,
+    pub commit_count: u64,
+    pub file_count: u64,
+}
+
+/// Single commit entry in a module's evolution timeline (`SPEC-007`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModuleCommitEntry {
+    pub hash: String,
+    pub author_name: String,
+    pub author_email: String,
+    pub authored_at_utc: String,
+    pub message_subject: String,
+    pub is_merge: bool,
+    pub cross_module: bool,
+    pub touched_modules: Vec<String>,
+    pub files_in_module: Vec<String>,
+}
+
+/// Summary of a deterministic commit cluster associated with a module (`SPEC-007`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModuleClusterSummary {
+    pub cluster_id: String,
+    pub label: String,
+    pub window_days: u32,
+    pub commit_hashes: Vec<String>,
+    pub scores: Vec<f64>,
+}
+
+/// Evolution report returned by [`crate::module_evolution`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModuleEvolution {
+    pub api_version: String,
+    pub module: ModuleSummary,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from_utc: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub to_utc: Option<String>,
+    pub commit_count: u64,
+    pub cross_module_commit_count: u64,
+    pub unique_file_count: u64,
+    pub unique_author_count: u64,
+    pub commits: Vec<ModuleCommitEntry>,
+    pub clusters: Vec<ModuleClusterSummary>,
+}
+
+/// Target selector accepted by [`crate::ownership_stats`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+pub enum OwnershipTarget {
+    Module(String),
+    Path(String),
+}
+
+/// Objective authorship metrics for a normalized `author_email` (`SPEC-007`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OwnershipEntry {
+    pub author_email: String,
+    pub display_name: String,
+    pub unique_commits: u64,
+    pub files_touched: u64,
+    pub commit_share_pct: f64,
+    pub file_touch_share_pct: f64,
+    pub ownership_score: f64,
+    pub first_commit_at_utc: String,
+    pub last_commit_at_utc: String,
+}
+
+/// Aggregated ownership report returned by [`crate::ownership_stats`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OwnershipSummary {
+    pub api_version: String,
+    pub target_kind: String,
+    pub target: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from_utc: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub to_utc: Option<String>,
+    pub total_commits: u64,
+    pub total_file_touches: u64,
+    pub authors: Vec<OwnershipEntry>,
+}

@@ -140,6 +140,21 @@ pub enum Commands {
         #[arg(long = "yes")]
         yes: bool,
     },
+    /// Muestra la evolución, ownership y clusters básicos de un módulo o lista los módulos disponibles
+    Module {
+        /// Nombre del módulo (ej. crates/auth, docs o root). Omitir cuando se usa --list
+        #[arg(value_name = "NAME")]
+        name: Option<String>,
+        /// Lista todos los módulos detectados o configurados en el índice local
+        #[arg(long = "list")]
+        list: bool,
+        /// Fecha/hora inicial inclusiva en UTC o con zona explícita (ISO-8601)
+        #[arg(long = "from", value_name = "ISO_UTC")]
+        from: Option<String>,
+        /// Fecha/hora final inclusiva en UTC o con zona explícita (ISO-8601)
+        #[arg(long = "to", value_name = "ISO_UTC")]
+        to: Option<String>,
+    },
     /// Internal detached worker used by `gittracer index --no-wait`
     #[command(name = "__index-worker", hide = true)]
     InternalIndexWorker {

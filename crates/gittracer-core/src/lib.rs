@@ -9,6 +9,7 @@ pub mod db;
 pub mod error;
 pub mod indexer;
 pub mod model;
+pub mod modules;
 pub mod mutation;
 pub mod normalize;
 pub mod query;
@@ -31,16 +32,23 @@ pub use model::{
     DiffPreview, DiffPreviewStats, DiffSummaryLimits, EmbeddingObjectType, EmbeddingStats,
     Evidence, EvidenceGranularity, EvidenceSource, FileDiff, FileHistoryEntry, FileHistoryResult,
     FileTargetSnapshot, HeadCommit, IndexJobHandle, IndexJobInfo, IndexJobStatus, IndexMode,
-    IndexState, IndexStatus, LocalRepoWorkspace, OperationKind, PartialScores, PreviewSnapshot,
+    IndexState, IndexStatus, LocalRepoWorkspace, ModuleClusterSummary, ModuleCommitEntry,
+    ModuleConfig, ModuleEvolution, ModuleRule, ModuleSource, ModuleSummary, OperationKind,
+    OwnershipEntry, OwnershipSummary, OwnershipTarget, PartialScores, PreviewSnapshot,
     PreviewStatus, PreviewWarning, PreviewWarningCode, RelatedCommit, RelatedTarget,
     RemoveRepoIndexResult, RepoHandle, RepoStatus, RestoreTarget, RetrievalFilters,
     RetrievalIndexState, RetrievalResult, RetrievalStatus, SignalWeights, StaleReason,
     VectorIndexMeta, VectorIndexStatus, VectorRecord, VectorSearchHit, WorktreeEntry,
     WorktreeEntryKind, WorktreeSummary, CONFIDENCE_HIGH_THRESHOLD, CONFIDENCE_MEDIUM_THRESHOLD,
-    DEFAULT_PREVIEW_TTL_SECONDS, DEFAULT_RETRIEVAL_LIMIT, DEFAULT_WEIGHT_LINEAGE,
-    DEFAULT_WEIGHT_STRUCTURAL, DEFAULT_WEIGHT_TEMPORAL, DEFAULT_WEIGHT_VECTOR, MAX_QUERY_LEN_BYTES,
-    MAX_RETRIEVAL_LIMIT, STRONG_SIGNAL_THRESHOLD, WORKSPACE_META_FILENAME,
-    WORKSPACE_META_SCHEMA_VERSION,
+    DEFAULT_CLUSTER_WINDOW_DAYS, DEFAULT_CONTAINER_PREFIXES, DEFAULT_PREVIEW_TTL_SECONDS,
+    DEFAULT_RETRIEVAL_LIMIT, DEFAULT_WEIGHT_LINEAGE, DEFAULT_WEIGHT_STRUCTURAL,
+    DEFAULT_WEIGHT_TEMPORAL, DEFAULT_WEIGHT_VECTOR, MAX_QUERY_LEN_BYTES, MAX_RETRIEVAL_LIMIT,
+    MODULE_CONFIG_FILENAME, MODULE_HEURISTIC_VERSION, STRONG_SIGNAL_THRESHOLD,
+    WORKSPACE_META_FILENAME, WORKSPACE_META_SCHEMA_VERSION,
+};
+pub use modules::{
+    compute_ownership, list_modules, load_effective_module_rules, module_evolution,
+    ownership_stats, resolve_module_config_path, resolve_module_for_path, EffectiveModuleRules,
 };
 pub use mutation::resolve::parse_restore_target;
 pub use mutation::{

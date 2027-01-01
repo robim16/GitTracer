@@ -4,8 +4,9 @@ use std::io::{self, IsTerminal, Write};
 use gittracer_core::{
     ApplyResult, ChangeType, ConfidenceLevel, CoreError, DiffPreview, ErrorEnvelope,
     EvidenceSource, FileHistoryResult, IndexJobHandle, IndexJobInfo, IndexMode, IndexState,
-    IndexStatus, OperationKind, PreviewWarningCode, RepoHandle, RepoStatus, RetrievalIndexState,
-    RetrievalResult, RetrievalStatus, WorktreeEntryKind,
+    IndexStatus, ModuleEvolution, ModuleSource, ModuleSummary, OperationKind, OwnershipSummary,
+    PreviewWarningCode, RepoHandle, RepoStatus, RetrievalIndexState, RetrievalResult,
+    RetrievalStatus, WorktreeEntryKind,
 };
 use serde::Serialize;
 
@@ -701,6 +702,218 @@ pub fn write_apply_result(result: &ApplyResult, json: bool, verbose: bool) -> io
     }
 
     stdout.flush()
+}
+
+#[derive(Serialize)]
+struct ModuleListJsonOutput<'a> {
+    api_version: &'a str,
+    modules: &'a [ModuleSummary],
+}
+
+#[derive(Serialize)]
+struct ModuleDetailJsonOutput<'a> {
+    api_version: &'a str,
+    evolution: &'a ModuleEvolution,
+    ownership: &'a OwnershipSummary,
+}
+
+/// Renders `gittracer module --list` to `stdout`.
+pub fn write_module_list_success(
+    api_version: &str,
+    modules: &[ModuleSummary],
+    json: bool,
+    verbose: bool,
+) -> io::Result<()> {
+    let mut stdout = io::stdout().lock();
+    if json {
+        let payload = ModuleListJsonOutput {
+            api_version,
+            modules,
+        };
+        let serialized = serde_json::to_string_pretty(&payload).map_err(io::Error::other)?;
+        writeln!(stdout, "{serialized}")?;
+        return stdout.flush();
+    }
+
+    let color = should_use_color(stdout.is_terminal());
+    let title = style("Módulos indexados", "1;36", color);
+    writeln!(stdout, "{title} ({})", modules.len())?;
+
+    if modules.is_empty() {
+        writeln!(stdout, "  No hay módulos registrados en el índice local.")?;
+        return stdout.flush();
+    }
+
+    for m in modules {
+        let source_label = module_source_label(m.source);
+        let prefix_display = if m.path_prefix.is_empty() {
+            "(raíz)".to_owned()
+        } else {
+            m.path_prefix.clone()
+        };
+        writeln!(
+            stdout,
+            "  - {} [{}] | prefijo: {prefix_display} | commits: {} | archivos: {}",
+            m.name, source_label, m.commit_count, m.file_count
+        )?;
+        if verbose {
+            writeln!(
+                stdout,
+                "      module_id: {} | is_root: {}",
+                m.module_id, m.is_root
+            )?;
+        }
+    }
+
+    stdout.flush()
+}
+
+/// Renders `gittracer module <name>` (evolution, ownership, and basic clusters) to `stdout`.
+pub fn write_module_detail_success(
+    evolution: &ModuleEvolution,
+    ownership: &OwnershipSummary,
+    json: bool,
+    verbose: bool,
+) -> io::Result<()> {
+    let mut stdout = io::stdout().lock();
+    if json {
+        let payload = ModuleDetailJsonOutput {
+            api_version: &evolution.api_version,
+            evolution,
+            ownership,
+        };
+        let serialized = serde_json::to_string_pretty(&payload).map_err(io::Error::other)?;
+        writeln!(stdout, "{serialized}")?;
+        return stdout.flush();
+    }
+
+    let color = should_use_color(stdout.is_terminal());
+    let title = style("Módulo", "1;36", color);
+    let prefix_display = if evolution.module.path_prefix.is_empty() {
+        "(raíz)".to_owned()
+    } else {
+        evolution.module.path_prefix.clone()
+    };
+    writeln!(stdout, "{title}: {}", evolution.module.name)?;
+    writeln!(
+        stdout,
+        "  ID: {} | Origen: {} | Prefijo: {prefix_display}",
+        evolution.module.module_id,
+        module_source_label(evolution.module.source)
+    )?;
+
+    if evolution.from_utc.is_some() || evolution.to_utc.is_some() {
+        writeln!(
+            stdout,
+            "  Rango UTC: {} .. {}",
+            evolution.from_utc.as_deref().unwrap_or("*"),
+            evolution.to_utc.as_deref().unwrap_or("*")
+        )?;
+    }
+
+    writeln!(
+        stdout,
+        "  Métricas: {} commit(s) ({} cross-module), {} archivo(s) único(s), {} autor(es) único(s)",
+        evolution.commit_count,
+        evolution.cross_module_commit_count,
+        evolution.unique_file_count,
+        evolution.unique_author_count
+    )?;
+
+    if evolution.commits.is_empty() {
+        writeln!(stdout)?;
+        writeln!(stdout, "Sin commits en el rango temporal consultado.")?;
+        return stdout.flush();
+    }
+
+    writeln!(stdout)?;
+    writeln!(stdout, "{}", style("Ownership objetivo:", "1", color))?;
+    for author in &ownership.authors {
+        writeln!(
+            stdout,
+            "  - {} <{}> | commits: {} ({:.2}%) | archivos: {} ({:.2}%) | score: {:.2}%",
+            author.display_name,
+            author.author_email,
+            author.unique_commits,
+            author.commit_share_pct,
+            author.files_touched,
+            author.file_touch_share_pct,
+            author.ownership_score
+        )?;
+    }
+
+    writeln!(stdout)?;
+    writeln!(stdout, "{}", style("Evolución de commits:", "1", color))?;
+    for commit in &evolution.commits {
+        let short_hash: String = commit.hash.chars().take(7).collect();
+        let cross_tag = if commit.cross_module {
+            let tag = style(
+                &format!("[cross-module: {}]", commit.touched_modules.join(", ")),
+                "33",
+                color,
+            );
+            format!(" {tag}")
+        } else {
+            String::new()
+        };
+        writeln!(
+            stdout,
+            "  - {short_hash} {} {} <{}> — {}{cross_tag}",
+            commit.authored_at_utc, commit.author_name, commit.author_email, commit.message_subject
+        )?;
+        if verbose && !commit.files_in_module.is_empty() {
+            writeln!(
+                stdout,
+                "      archivos: {}",
+                commit.files_in_module.join(", ")
+            )?;
+        }
+    }
+
+    if !evolution.clusters.is_empty() {
+        writeln!(stdout)?;
+        writeln!(
+            stdout,
+            "{}",
+            style("Clusters básicos relacionados:", "1", color)
+        )?;
+        for cluster in &evolution.clusters {
+            let short_hashes: Vec<String> = cluster
+                .commit_hashes
+                .iter()
+                .map(|h| h.chars().take(7).collect())
+                .collect();
+            writeln!(
+                stdout,
+                "  - {} [ventana {}d]: {} ({})",
+                cluster.label,
+                cluster.window_days,
+                short_hashes.join(", "),
+                cluster.cluster_id
+            )?;
+        }
+    }
+
+    if verbose {
+        writeln!(stdout)?;
+        writeln!(stdout, "Diagnóstico técnico:")?;
+        writeln!(stdout, "  CORE_API_VERSION: {}", evolution.api_version)?;
+        writeln!(
+            stdout,
+            "  Total toques archivo: {}",
+            ownership.total_file_touches
+        )?;
+    }
+
+    stdout.flush()
+}
+
+const fn module_source_label(source: ModuleSource) -> &'static str {
+    match source {
+        ModuleSource::Explicit => "explícito",
+        ModuleSource::Heuristic => "heurístico",
+        ModuleSource::Root => "raíz",
+    }
 }
 
 const fn warning_code_label(code: PreviewWarningCode) -> &'static str {

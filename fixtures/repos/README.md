@@ -2,7 +2,7 @@
 
 Este directorio contiene los generadores deterministas y manifiestos de verificación para los repositorios Git de prueba utilizados en `SPEC-001`, `SPEC-002` y etapas posteriores.
 
-> **Higiene de Git**: Las carpetas materializadas con `.git` interno (como `fixtures/repos/simple-linear/`, `fixtures/repos/merge-commit/`, `fixtures/repos/with-renames/` y `fixtures/repos/dirty-worktree/`) están excluidas en el `.gitignore` raíz para evitar repositorios Git anidados; los scripts generadores y manifiestos (`*.py`, `*.manifest.json`) sí se versionan.
+> **Higiene de Git**: Las carpetas materializadas con `.git` interno (como `fixtures/repos/simple-linear/`, `fixtures/repos/merge-commit/`, `fixtures/repos/with-renames/`, `fixtures/repos/dirty-worktree/` y `fixtures/repos/multi-module/`) están excluidas en el `.gitignore` raíz para evitar repositorios Git anidados; los scripts generadores y manifiestos (`*.py`, `*.manifest.json`) sí se versionan.
 
 ## `simple-linear` (`SPEC-001`)
 
@@ -49,4 +49,21 @@ Repositorio determinista de 3 commits sobre `main` con working tree sucio contro
 
 ```powershell
 python fixtures/repos/generate_dirty_worktree.py --verify
+```
+
+## `multi-module` (`SPEC-007`)
+
+Repositorio determinista de 10 commits sobre `main` diseñado para validar ADR-03, evolución por módulo, ownership objetivo y clustering básico:
+- Archivos en raíz (`root`): `README.md`, `Cargo.toml`.
+- Módulos de segundo nivel bajo prefijo contenedor (`crates/`): `crates/auth`, `crates/billing`.
+- Módulo de primer nivel: `docs`.
+- Commits *cross-module*: `C5` (`crates/auth`, `crates/billing`) y `C7` (`docs`, `root`).
+- Rename inter-módulo: `C8` (`crates/auth/src/tokens.rs` → `crates/billing/src/tokens.rs`).
+- Múltiples autores: consolidación insensible a mayúsculas (`alice@gittracer.dev` / `Alice@GitTracer.dev`) y separación de emails distintos con el mismo nombre (`alice.alt@external.dev`).
+- Ráfagas de commits relacionados dentro de ventana de 7 días UTC para clustering determinista (`crates/auth`: 1 cluster, `crates/billing`: 2 clusters, `docs`: 1 cluster, `root`: 0 clusters).
+
+### Regenerar y verificar determinismo
+
+```powershell
+python fixtures/repos/generate_multi_module.py --verify
 ```
