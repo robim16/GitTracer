@@ -2,6 +2,7 @@
 members = [
     "crates/gittracer-core",
     "crates/gittracer-cli",
+    "crates/gittracer-tauri",
 ]
 resolver = "2"
 

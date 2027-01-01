@@ -25,23 +25,26 @@ gitTracer **no** es un cliente Git genérico con chat ni un automatizador simple
 | Persistencia SQLite | **SQLite (`rusqlite 0.32` `bundled`)** | **Etapas 1–4 completas** (DB aislada `<app_data_dir>/repos/<repo_id>/index.db`, migraciones *forward-only* `v1 -> v2 -> v3 -> v4 -> v5 -> v6`, `file_path_history`, `vector_index_meta`, `embeddings`, `embedding_cache`, `pending_previews`, `module_index_meta`, `modules`, `commit_modules`, `clusters`, `cluster_members`, upserts idempotentes, jobs en background) |
 | Contratos / Hashing | `serde 1.0`, `thiserror 2.0`, `sha2 0.10`, `dirs 6.0` | **Etapas 0–2 implementadas** (aislamiento local `<app_data_dir>/repos/<repo_id>/`) |
 | Vectores y RAG | `SqliteVectorStore` + `EmbeddingProvider` abstracto (`DeterministicLocalProvider` offline) + motor híbrido | **Etapa 2 completa** (`SPEC-004`–`SPEC-005`) |
-| Desktop Shell & UI | **Tauri 2 + Svelte 5 + Tailwind CSS** | Planificado en Etapa 5 (`SPEC-008`–`SPEC-009`) |
+| Desktop Shell & UI | **Tauri 2 + Svelte 5 + Tailwind CSS 4 + TypeScript (`strict`)** | **Etapa 5 parte 1 (`SPEC-008`) implementada** (`crates/gittracer-tauri` puro IPC + `apps/desktop`: i18n español sin hardcoding, tema oscuro WCAG AA ≥ 4.5:1, `Repo open`, `IndexProgress` no bloqueante, banner `stale` no modal, `EvolutionTimeline` archivo/módulo con renames, `DiffPane` unified/side-by-side con truncamiento, atajos `?`/`Esc`/`j`/`k`/`v`) |
 | Agent & MCP | **TypeScript (`strict`) + servidor MCP local** | Planificado en Etapas 6–7 (`SPEC-010`–`SPEC-012`) |
 
 ---
 
 ## Estado actual y estructura del repositorio
 
-**Estado actual**: **Etapa 4 completa — Módulos, Ownership Básico y Clustering Base (`SPEC-001` a `SPEC-007`) implementados**.
+**Estado actual**: **Etapa 5 parte 1 — Desktop Shell & Evolution Timeline (`SPEC-001` a `SPEC-008`) implementados**.
 
 ```text
 GitTracer/
-├── Cargo.toml                            # Workspace Cargo raíz (gittracer-core + gittracer-cli)
+├── Cargo.toml                            # Workspace Cargo raíz (gittracer-core + gittracer-cli + gittracer-tauri)
 ├── Cargo.lock                            # Lockfile determinista del workspace
 ├── rustfmt.toml                          # Reglas de formato Rust
 ├── crates/
 │   ├── gittracer-core/                   # Núcleo local-first (CORE_API_VERSION, CoreError, git2, workspace local)
-│   └── gittracer-cli/                    # Binario CLI de primera clase (`gittracer`)
+│   ├── gittracer-cli/                    # Binario CLI de primera clase (`gittracer`)
+│   └── gittracer-tauri/                  # Shell Tauri 2 puro IPC (sin lógica Git ni SQLite)
+├── apps/
+│   └── desktop/                          # UI Svelte 5 + Tailwind CSS 4 + i18n español + tests Vitest
 ├── fixtures/
 │   └── repos/                            # Generadores deterministas y manifiestos (materialización ignorada en .gitignore)
 ├── scripts/
@@ -157,8 +160,32 @@ $env:NO_COLOR = "1"
 - `remove_repo_index(path: &Path) -> Result<RemoveRepoIndexResult, CoreError>` (limpieza aislada en `<app_data_dir>/repos/<repo_id>/`)
 - `list_modules(repo_path: &Path) -> Result<Vec<ModuleSummary>, CoreError>` (ADR-03: reglas explícitas `modules.json` + fallback heurístico `root`/2.º nivel/1.er nivel)
 - `module_evolution(repo_path: &Path, module_name: &str, from: Option<&str>, to: Option<&str>) -> Result<ModuleEvolution, CoreError>` (incluye `cross_module`, `touched_modules` y clusters deterministas)
+- `list_indexed_files(repo_path: &Path) -> Result<Vec<IndexedFileSummary>, CoreError>` (solo lectura, lista archivos indexados para selectores de UI)
+- `commit_diff(repo_path: &Path, commit_hash: &str) -> Result<CommitDiff, CoreError>` (solo lectura, diff estructurado con hunks y renames vía `git2`)
 - `ownership_stats(repo_path: &Path, target: OwnershipTarget, from: Option<&str>, to: Option<&str>) -> Result<OwnershipSummary, CoreError>` (por módulo o ruta siguiendo renames)
 - Garantías: cero `panic` en fronteras públicas, cero shell-out a `git`, cero LLMs externos en el Core, cero `VACUUM`/`ANALYZE` en apertura, migraciones *forward-only* (`v1 -> v2 -> v3 -> v4 -> v5 -> v6`), rutas internas normalizadas con `/` relativas al repo y fechas UTC ISO-8601 (`...Z`).
+
+### Aplicación Desktop (Tauri 2 + Svelte 5 — `SPEC-008`)
+
+Requisitos adicionales: **Node.js 22+**, **npm 10+** y **WebView2 Runtime** en Windows.
+
+```powershell
+# Desarrollo y verificación frontend
+cd apps/desktop
+npm install
+npm run check
+npm test
+npm run build
+
+# Ejecutar shell desktop en modo desarrollo
+cd crates/gittracer-tauri
+..\..\apps\desktop\node_modules\.bin\tauri.cmd dev
+
+# Generar instalador Windows NSIS en target/release/bundle/nsis/
+..\..\apps\desktop\node_modules\.bin\tauri.cmd build --bundles nsis
+```
+
+Atajos de teclado principales en la app desktop: `?` (ayuda), `Esc` (cerrar modal/aviso), `j`/`↓` y `k`/`↑` (navegar `EvolutionTimeline`), `v` (alternar `unified` / `side-by-side` en `DiffPane`), `Tab`/`Shift+Tab` (foco entre controles y paneles).
 
 ---
 
