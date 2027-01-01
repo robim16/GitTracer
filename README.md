@@ -20,9 +20,9 @@ gitTracer **no** es un cliente Git genérico con chat ni un automatizador simple
 
 | Capa | Tecnología / Versión | Estado |
 |---|---|---|
-| Core / Motor Git | **Rust (`edition 2021`, MSRV `1.82`) + `git2 0.21` (`vendored-libgit2`)** | **Etapas 0–2 implementadas** (`open_repo`, `repo_status`, `reindex`, `index_status`, `remove_repo_index`, `file_history`, `commit_summary`, `index_embeddings`, `embedding_status`, `explain_query`, `related_commits`, `CORE_API_VERSION = "0.4.0"`, sin shell-out ni red) |
-| CLI | **Rust + `clap 4.5` + `serde_json 1.0`** | **Etapas 0–2 implementadas** (`gittracer open`, `gittracer status`, `gittracer index [--full] [--no-wait]`, `gittracer history <path> [--no-follow]`, `gittracer explain <query> [--path] [--author] [--from] [--to] [--limit]`, `--repo`, `--json`, `--verbose`, `NO_COLOR`, exit codes `0/1/2/10`) |
-| Persistencia SQLite | **SQLite (`rusqlite 0.32` `bundled`)** | **Etapas 1–2 completas** (DB aislada `<app_data_dir>/repos/<repo_id>/index.db`, migraciones *forward-only* `v1 -> v2 -> v3 -> v4`, `file_path_history`, `vector_index_meta`, `embeddings`, `embedding_cache`, upserts idempotentes, jobs en background) |
+| Core / Motor Git | **Rust (`edition 2021`, MSRV `1.82`) + `git2 0.21` (`vendored-libgit2`)** | **Etapas 0–3 implementadas** (`open_repo`, `repo_status`, `reindex`, `index_status`, `remove_repo_index`, `file_history`, `commit_summary`, `index_embeddings`, `embedding_status`, `explain_query`, `related_commits`, `preview_restore_file`, `preview_partial_revert`, `apply_restore`, `apply_partial_revert`, `CORE_API_VERSION = "0.4.0"`, sin shell-out ni red) |
+| CLI | **Rust + `clap 4.5` + `serde_json 1.0`** | **Etapas 0–3 implementadas** (`gittracer open`, `gittracer status`, `gittracer index [--full] [--no-wait]`, `gittracer history <path> [--no-follow]`, `gittracer explain <query> [...]`, `gittracer restore <path> --to <date\|commit> [--preview] [--apply] [--preview-id <id>] [--message <texto>] [--create-branch <rama>]`, `gittracer revert-partial <commit> --paths <p1,p2> [...]`, `--repo`, `--json`, `--verbose`, `NO_COLOR`, exit codes `0/1/2/3/10`) |
+| Persistencia SQLite | **SQLite (`rusqlite 0.32` `bundled`)** | **Etapas 1–3 completas** (DB aislada `<app_data_dir>/repos/<repo_id>/index.db`, migraciones *forward-only* `v1 -> v2 -> v3 -> v4 -> v5`, `file_path_history`, `vector_index_meta`, `embeddings`, `embedding_cache`, `pending_previews`, upserts idempotentes, jobs en background) |
 | Contratos / Hashing | `serde 1.0`, `thiserror 2.0`, `sha2 0.10`, `dirs 6.0` | **Etapas 0–2 implementadas** (aislamiento local `<app_data_dir>/repos/<repo_id>/`) |
 | Vectores y RAG | `SqliteVectorStore` + `EmbeddingProvider` abstracto (`DeterministicLocalProvider` offline) + motor híbrido | **Etapa 2 completa** (`SPEC-004`–`SPEC-005`) |
 | Desktop Shell & UI | **Tauri 2 + Svelte 5 + Tailwind CSS** | Planificado en Etapa 5 (`SPEC-008`–`SPEC-009`) |
@@ -32,7 +32,7 @@ gitTracer **no** es un cliente Git genérico con chat ni un automatizador simple
 
 ## Estado actual y estructura del repositorio
 
-**Estado actual**: **Etapa 2 completa — Store Vectorial y Recuperación Híbrida / Explicación Causal (`SPEC-001` a `SPEC-005`) implementados**.
+**Estado actual**: **Etapa 3 completa — Regresión Selectiva y Partial Revert Seguros (`SPEC-001` a `SPEC-006`) implementados**.
 
 ```text
 GitTracer/
@@ -112,6 +112,11 @@ $env:GITTRACER_DATA_DIR = "$env:TEMP\gittracer-smoke"
 .\target\release\gittracer.exe explain "payments calculation" --repo fixtures/repos/merge-commit --verbose
 .\target\release\gittracer.exe explain "alpha" --repo fixtures/repos/with-renames --path src/alpha.txt --from 2026-03-01 --to 2026-03-31 --json
 
+# 6. Previsualizar y aplicar restauración selectiva / partial revert (contrato en dos fases)
+.\target\release\gittracer.exe restore pkg/core/gamma.txt --to <commit-o-fecha> --repo <copia-tmp-with-renames> --json
+.\target\release\gittracer.exe restore pkg/core/gamma.txt --to <commit-o-fecha> --repo <copia-tmp-with-renames> --apply --preview-id <id> --message "Recuperar versión estable"
+.\target\release\gittracer.exe revert-partial <commit> --paths src/clean.txt --repo <copia-tmp-dirty-worktree> --json
+
 # 6. Consultar estado humano en español con diagnóstico extendido y sin color ANSI
 $env:NO_COLOR = "1"
 .\target\release\gittracer.exe status --repo fixtures/repos/merge-commit --verbose
@@ -126,9 +131,9 @@ $env:NO_COLOR = "1"
 | Código | Significado | Canal de salida |
 |---|---|---|
 | `0` | Ejecución exitosa (incluye `not_found` / `incomplete_index` en `explain`), `--help` o `--version` | Datos en `stdout`, `stderr` vacío (o advertencia `stale`) |
-| `1` | Error de uso CLI, `InvalidPath`, `InvalidCommitHash`, `InvalidQuery`, `InvalidDateRange`, `StaleIndexRequiresFull` o `IndexJobInProgress` | `stdout` vacío, error en `stderr` |
+| `1` | Error de uso CLI, `InvalidPath`, `InvalidCommitHash`, `InvalidQuery`, `InvalidDateRange`, `AmbiguousDate`, `StaleIndexRequiresFull` o `IndexJobInProgress` | `stdout` vacío, error en `stderr` |
 | `2` | `RepoNotFound`, `BareRepositoryUnsupported`, `NotIndexed`, `PathNotFound`, `CommitNotFound`, `IndexJobNotFound` o `VectorIndexIncompatible` | `stdout` vacío, error en `stderr` |
-| `3` | *(Reservado para `preview`/`apply` en `SPEC-006`)* | — |
+| `3` | `PreviewRequired`, `DirtyWorktree` (en `apply_*`), `PreviewExpired` o `ApplyRejected` | `stderr` (y preview en `stdout` cuando falta `--preview-id`) |
 | `10` | `IndexCorrupted`, `UnsupportedSchemaVersion`, `EmbeddingProviderError`, `VectorStoreError`, `PermissionDenied`, `IoError` o `GitError` | `stdout` vacío, error en `stderr` |
 
 ### Contratos públicos de `gittracer-core`
@@ -184,7 +189,17 @@ python fixtures/repos/generate_merge_commit.py --verify
 python fixtures/repos/generate_with_renames.py --verify
 ```
 
-Fixtures planificados para etapas siguientes: `dirty-worktree` (`SPEC-006`) y `multi-module` (`SPEC-007`).
+- **`dirty-worktree` (`SPEC-006`)**:
+  - Generador: [generate_dirty_worktree.py](fixtures/repos/generate_dirty_worktree.py)
+  - Manifiesto SHA-1 / UTC esperado: [dirty-worktree.manifest.json](fixtures/repos/dirty-worktree.manifest.json)
+  - Autoría fija del fixture: `GitTracer Fixture <fixture@gittracer.dev>`, rama `main`, 3 commits (`2026-04-01T10:00:00Z` → `2026-04-03T10:00:00Z`, `HEAD = a1c4ad3b4eff1373e0dad4a769e648f43cba41e5`), working tree sucio determinista (`src/tracked_dirty.txt` modificado sin stagear, `src/staged_file.txt` staged, `untracked_note.txt` sin rastrear) junto a archivos limpios (`src/clean.txt`, `src/extra.txt`, `tests/clean_test.txt`).
+  - Regenerar y verificar determinismo:
+
+```powershell
+python fixtures/repos/generate_dirty_worktree.py --verify
+```
+
+Fixture planificado para etapa siguiente: `multi-module` (`SPEC-007`).
 
 ---
 

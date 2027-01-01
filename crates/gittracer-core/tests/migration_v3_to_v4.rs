@@ -108,7 +108,6 @@ fn migration_v3_to_v4_preserves_all_lineage_rows_and_adds_vector_tables() {
     // 2. Migrate v3 -> v4 via Core entrypoint
     let (conn, upgraded) = open_read_write_and_migrate(&db_path, false).expect("migrate v3 -> v4");
     assert_eq!(upgraded, CURRENT_SCHEMA_VERSION);
-    assert_eq!(upgraded, 4);
 
     // 3. Confirm 100% of relational & lineage records remain intact
     for (table, expected) in [
@@ -130,7 +129,7 @@ fn migration_v3_to_v4_preserves_all_lineage_rows_and_adds_vector_tables() {
             |r| r.get(0),
         )
         .expect("read index_version");
-    assert_eq!(repo_ver, 4);
+    assert_eq!(repo_ver, CURRENT_SCHEMA_VERSION);
 
     // 4. Confirm new v4 tables exist and enforce foreign keys cleanly
     for table in ["vector_index_meta", "embeddings", "embedding_cache"] {

@@ -9,6 +9,7 @@ pub mod db;
 pub mod error;
 pub mod indexer;
 pub mod model;
+pub mod mutation;
 pub mod normalize;
 pub mod query;
 pub mod repo;
@@ -18,7 +19,7 @@ pub mod vector;
 pub mod version;
 
 pub use db::migrations::CURRENT_SCHEMA_VERSION;
-pub use error::{CoreError, ErrorBody, ErrorEnvelope, VectorIndexMismatch};
+pub use error::{AmbiguousDateCandidate, CoreError, ErrorBody, ErrorEnvelope, VectorIndexMismatch};
 pub use indexer::diff_summary::{
     MAX_DIFF_SUMMARY_BYTES_PER_COMMIT, MAX_DIFF_SUMMARY_BYTES_PER_FILE,
     MAX_DIFF_SUMMARY_LINES_PER_FILE, TRUNCATED_MARKER,
@@ -26,17 +27,26 @@ pub use indexer::diff_summary::{
 pub use indexer::walker::DEFAULT_RENAME_THRESHOLD;
 pub use indexer::{get_index_job, index_status, reindex, remove_repo_index, wait_for_index_job};
 pub use model::{
-    ChangeType, CommitFileSummary, CommitSummary, ConfidenceLevel, DiffSummaryLimits,
-    EmbeddingObjectType, EmbeddingStats, Evidence, EvidenceGranularity, EvidenceSource,
-    FileHistoryEntry, FileHistoryResult, HeadCommit, IndexJobHandle, IndexJobInfo, IndexJobStatus,
-    IndexMode, IndexState, IndexStatus, LocalRepoWorkspace, PartialScores, RelatedCommit,
-    RelatedTarget, RemoveRepoIndexResult, RepoHandle, RepoStatus, RetrievalFilters,
+    ApplyOptions, ApplyResult, ChangeType, CommitFileSummary, CommitSummary, ConfidenceLevel,
+    DiffPreview, DiffPreviewStats, DiffSummaryLimits, EmbeddingObjectType, EmbeddingStats,
+    Evidence, EvidenceGranularity, EvidenceSource, FileDiff, FileHistoryEntry, FileHistoryResult,
+    FileTargetSnapshot, HeadCommit, IndexJobHandle, IndexJobInfo, IndexJobStatus, IndexMode,
+    IndexState, IndexStatus, LocalRepoWorkspace, OperationKind, PartialScores, PreviewSnapshot,
+    PreviewStatus, PreviewWarning, PreviewWarningCode, RelatedCommit, RelatedTarget,
+    RemoveRepoIndexResult, RepoHandle, RepoStatus, RestoreTarget, RetrievalFilters,
     RetrievalIndexState, RetrievalResult, RetrievalStatus, SignalWeights, StaleReason,
     VectorIndexMeta, VectorIndexStatus, VectorRecord, VectorSearchHit, WorktreeEntry,
     WorktreeEntryKind, WorktreeSummary, CONFIDENCE_HIGH_THRESHOLD, CONFIDENCE_MEDIUM_THRESHOLD,
-    DEFAULT_RETRIEVAL_LIMIT, DEFAULT_WEIGHT_LINEAGE, DEFAULT_WEIGHT_STRUCTURAL,
-    DEFAULT_WEIGHT_TEMPORAL, DEFAULT_WEIGHT_VECTOR, MAX_QUERY_LEN_BYTES, MAX_RETRIEVAL_LIMIT,
-    STRONG_SIGNAL_THRESHOLD, WORKSPACE_META_FILENAME, WORKSPACE_META_SCHEMA_VERSION,
+    DEFAULT_PREVIEW_TTL_SECONDS, DEFAULT_RETRIEVAL_LIMIT, DEFAULT_WEIGHT_LINEAGE,
+    DEFAULT_WEIGHT_STRUCTURAL, DEFAULT_WEIGHT_TEMPORAL, DEFAULT_WEIGHT_VECTOR, MAX_QUERY_LEN_BYTES,
+    MAX_RETRIEVAL_LIMIT, STRONG_SIGNAL_THRESHOLD, WORKSPACE_META_FILENAME,
+    WORKSPACE_META_SCHEMA_VERSION,
+};
+pub use mutation::resolve::parse_restore_target;
+pub use mutation::{
+    apply_partial_revert, apply_partial_revert_with_clock, apply_restore, apply_restore_with_clock,
+    preview_partial_revert, preview_partial_revert_with_clock, preview_restore_file,
+    preview_restore_file_with_clock,
 };
 pub use query::{commit_summary, file_history};
 pub use repo::{open_repo, repo_status};

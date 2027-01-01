@@ -64,7 +64,6 @@ fn migration_v2_to_v3_preserves_records_seeds_path_history_and_allows_rename() {
     let (conn, upgraded_version) =
         open_read_write_and_migrate(&db_path, false).expect("migrate v2 -> v3");
     assert_eq!(upgraded_version, CURRENT_SCHEMA_VERSION);
-    assert_eq!(upgraded_version, 4);
 
     // 3. Existing commit and file are preserved with is_deleted = 0
     let (cur_path, is_del): (String, i64) = conn

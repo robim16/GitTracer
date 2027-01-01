@@ -2,7 +2,7 @@
 
 Este directorio contiene los generadores deterministas y manifiestos de verificación para los repositorios Git de prueba utilizados en `SPEC-001`, `SPEC-002` y etapas posteriores.
 
-> **Higiene de Git**: Las carpetas materializadas con `.git` interno (como `fixtures/repos/simple-linear/`, `fixtures/repos/merge-commit/` y `fixtures/repos/with-renames/`) están excluidas en el `.gitignore` raíz para evitar repositorios Git anidados; los scripts generadores y manifiestos (`*.py`, `*.manifest.json`) sí se versionan.
+> **Higiene de Git**: Las carpetas materializadas con `.git` interno (como `fixtures/repos/simple-linear/`, `fixtures/repos/merge-commit/`, `fixtures/repos/with-renames/` y `fixtures/repos/dirty-worktree/`) están excluidas en el `.gitignore` raíz para evitar repositorios Git anidados; los scripts generadores y manifiestos (`*.py`, `*.manifest.json`) sí se versionan.
 
 ## `simple-linear` (`SPEC-001`)
 
@@ -35,4 +35,18 @@ Repositorio determinista de 8 commits sobre `main` que cubre:
 
 ```powershell
 python fixtures/repos/generate_with_renames.py --verify
+```
+
+## `dirty-worktree` (`SPEC-006`)
+
+Repositorio determinista de 3 commits sobre `main` con working tree sucio controlado para validar advertencias `DirtyWorktree` y rechazo selectivo en `apply_*`:
+- Archivo tracked modificado sin stagear: `src/tracked_dirty.txt`.
+- Archivo tracked modificado y staged: `src/staged_file.txt`.
+- Archivo sin rastrear (*untracked*): `untracked_note.txt`.
+- Archivos limpios (incluyendo un test relacionado `tests/clean_test.txt`): `src/clean.txt`, `src/extra.txt`, `tests/clean_test.txt`.
+
+### Regenerar y verificar determinismo
+
+```powershell
+python fixtures/repos/generate_dirty_worktree.py --verify
 ```

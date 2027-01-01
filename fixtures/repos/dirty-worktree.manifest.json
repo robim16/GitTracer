@@ -1,0 +1,50 @@
+{
+  "fixture": "dirty-worktree",
+  "branch": "main",
+  "author_name": "GitTracer Fixture",
+  "author_email": "fixture@gittracer.dev",
+  "clean_files": [
+    "src/clean.txt",
+    "src/extra.txt",
+    "tests/clean_test.txt"
+  ],
+  "dirty_state": {
+    "modified_unstaged": [
+      "src/tracked_dirty.txt"
+    ],
+    "staged": [
+      "src/staged_file.txt"
+    ],
+    "untracked": [
+      "untracked_note.txt"
+    ]
+  },
+  "commits": [
+    {
+      "hash": "8984b5a5f933a1508fc06f9ad462e86241e8fd1b",
+      "message": "chore: initialize dirty-worktree fixture baseline",
+      "timestamp_utc": "2026-04-01T10:00:00Z",
+      "parents": [],
+      "is_merge": false
+    },
+    {
+      "hash": "918152f270c92959e21362d7a754e90d276dde64",
+      "message": "feat: update clean and extra modules",
+      "timestamp_utc": "2026-04-02T10:00:00Z",
+      "parents": [
+        "8984b5a5f933a1508fc06f9ad462e86241e8fd1b"
+      ],
+      "is_merge": false
+    },
+    {
+      "hash": "a1c4ad3b4eff1373e0dad4a769e648f43cba41e5",
+      "message": "feat: evolve dirty and staged fixture files",
+      "timestamp_utc": "2026-04-03T10:00:00Z",
+      "parents": [
+        "918152f270c92959e21362d7a754e90d276dde64"
+      ],
+      "is_merge": false
+    }
+  ],
+  "head": "a1c4ad3b4eff1373e0dad4a769e648f43cba41e5"
+}
