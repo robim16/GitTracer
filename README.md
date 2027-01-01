@@ -20,9 +20,9 @@ gitTracer **no** es un cliente Git genérico con chat ni un automatizador simple
 
 | Capa | Tecnología / Versión | Estado |
 |---|---|---|
-| Core / Motor Git | **Rust (`edition 2021`, MSRV `1.82`) + `git2 0.21` (`vendored-libgit2`)** | **Etapas 0–3 implementadas** (`open_repo`, `repo_status`, `reindex`, `index_status`, `remove_repo_index`, `file_history`, `commit_summary`, `index_embeddings`, `embedding_status`, `explain_query`, `related_commits`, `preview_restore_file`, `preview_partial_revert`, `apply_restore`, `apply_partial_revert`, `CORE_API_VERSION = "0.4.0"`, sin shell-out ni red) |
-| CLI | **Rust + `clap 4.5` + `serde_json 1.0`** | **Etapas 0–3 implementadas** (`gittracer open`, `gittracer status`, `gittracer index [--full] [--no-wait]`, `gittracer history <path> [--no-follow]`, `gittracer explain <query> [...]`, `gittracer restore <path> --to <date\|commit> [--preview] [--apply] [--preview-id <id>] [--message <texto>] [--create-branch <rama>]`, `gittracer revert-partial <commit> --paths <p1,p2> [...]`, `--repo`, `--json`, `--verbose`, `NO_COLOR`, exit codes `0/1/2/3/10`) |
-| Persistencia SQLite | **SQLite (`rusqlite 0.32` `bundled`)** | **Etapas 1–3 completas** (DB aislada `<app_data_dir>/repos/<repo_id>/index.db`, migraciones *forward-only* `v1 -> v2 -> v3 -> v4 -> v5`, `file_path_history`, `vector_index_meta`, `embeddings`, `embedding_cache`, `pending_previews`, upserts idempotentes, jobs en background) |
+| Core / Motor Git | **Rust (`edition 2021`, MSRV `1.82`) + `git2 0.21` (`vendored-libgit2`)** | **Etapas 0–4 implementadas** (`open_repo`, `repo_status`, `reindex`, `index_status`, `remove_repo_index`, `file_history`, `commit_summary`, `index_embeddings`, `embedding_status`, `explain_query`, `related_commits`, `preview_restore_file`, `preview_partial_revert`, `apply_restore`, `apply_partial_revert`, `list_modules`, `module_evolution`, `ownership_stats`, `CORE_API_VERSION = "0.4.0"`, sin shell-out ni red) |
+| CLI | **Rust + `clap 4.5` + `serde_json 1.0`** | **Etapas 0–4 implementadas** (`gittracer open`, `gittracer status`, `gittracer index [--full] [--no-wait]`, `gittracer history <path> [--no-follow]`, `gittracer explain <query> [...]`, `gittracer module [--list \| <name>] [--from] [--to]`, `gittracer restore <path> --to <date\|commit> [--preview] [--apply] [--preview-id <id>] [--message <texto>] [--create-branch <rama>]`, `gittracer revert-partial <commit> --paths <p1,p2> [...]`, `--repo`, `--json`, `--verbose`, `NO_COLOR`, exit codes `0/1/2/3/10`) |
+| Persistencia SQLite | **SQLite (`rusqlite 0.32` `bundled`)** | **Etapas 1–4 completas** (DB aislada `<app_data_dir>/repos/<repo_id>/index.db`, migraciones *forward-only* `v1 -> v2 -> v3 -> v4 -> v5 -> v6`, `file_path_history`, `vector_index_meta`, `embeddings`, `embedding_cache`, `pending_previews`, `module_index_meta`, `modules`, `commit_modules`, `clusters`, `cluster_members`, upserts idempotentes, jobs en background) |
 | Contratos / Hashing | `serde 1.0`, `thiserror 2.0`, `sha2 0.10`, `dirs 6.0` | **Etapas 0–2 implementadas** (aislamiento local `<app_data_dir>/repos/<repo_id>/`) |
 | Vectores y RAG | `SqliteVectorStore` + `EmbeddingProvider` abstracto (`DeterministicLocalProvider` offline) + motor híbrido | **Etapa 2 completa** (`SPEC-004`–`SPEC-005`) |
 | Desktop Shell & UI | **Tauri 2 + Svelte 5 + Tailwind CSS** | Planificado en Etapa 5 (`SPEC-008`–`SPEC-009`) |
@@ -32,7 +32,7 @@ gitTracer **no** es un cliente Git genérico con chat ni un automatizador simple
 
 ## Estado actual y estructura del repositorio
 
-**Estado actual**: **Etapa 3 completa — Regresión Selectiva y Partial Revert Seguros (`SPEC-001` a `SPEC-006`) implementados**.
+**Estado actual**: **Etapa 4 completa — Módulos, Ownership Básico y Clustering Base (`SPEC-001` a `SPEC-007`) implementados**.
 
 ```text
 GitTracer/
@@ -112,7 +112,11 @@ $env:GITTRACER_DATA_DIR = "$env:TEMP\gittracer-smoke"
 .\target\release\gittracer.exe explain "payments calculation" --repo fixtures/repos/merge-commit --verbose
 .\target\release\gittracer.exe explain "alpha" --repo fixtures/repos/with-renames --path src/alpha.txt --from 2026-03-01 --to 2026-03-31 --json
 
-# 6. Previsualizar y aplicar restauración selectiva / partial revert (contrato en dos fases)
+# 6. Listar módulos, evolución, ownership y clusters básicos (SPEC-007)
+.\target\release\gittracer.exe module --list --repo fixtures/repos/multi-module
+.\target\release\gittracer.exe module crates/auth --repo fixtures/repos/multi-module --json
+
+# 7. Previsualizar y aplicar restauración selectiva / partial revert (contrato en dos fases)
 .\target\release\gittracer.exe restore pkg/core/gamma.txt --to <commit-o-fecha> --repo <copia-tmp-with-renames> --json
 .\target\release\gittracer.exe restore pkg/core/gamma.txt --to <commit-o-fecha> --repo <copia-tmp-with-renames> --apply --preview-id <id> --message "Recuperar versión estable"
 .\target\release\gittracer.exe revert-partial <commit> --paths src/clean.txt --repo <copia-tmp-dirty-worktree> --json
@@ -151,7 +155,10 @@ $env:NO_COLOR = "1"
 - `related_commits(repo_path: &Path, target: &RelatedTarget, limit: Option<usize>) -> Result<Vec<RelatedCommit>, CoreError>` (y `related_commits_with_provider`)
 - `get_index_job(path: &Path, job_id: &str) -> Result<IndexJobInfo, CoreError>` y `wait_for_index_job(...)`
 - `remove_repo_index(path: &Path) -> Result<RemoveRepoIndexResult, CoreError>` (limpieza aislada en `<app_data_dir>/repos/<repo_id>/`)
-- Garantías: cero `panic` en fronteras públicas, cero shell-out a `git`, cero LLMs externos en el Core, cero `VACUUM`/`ANALYZE` en apertura, migraciones *forward-only* (`v1 -> v2 -> v3 -> v4`), rutas internas normalizadas con `/` relativas al repo y fechas UTC ISO-8601 (`...Z`).
+- `list_modules(repo_path: &Path) -> Result<Vec<ModuleSummary>, CoreError>` (ADR-03: reglas explícitas `modules.json` + fallback heurístico `root`/2.º nivel/1.er nivel)
+- `module_evolution(repo_path: &Path, module_name: &str, from: Option<&str>, to: Option<&str>) -> Result<ModuleEvolution, CoreError>` (incluye `cross_module`, `touched_modules` y clusters deterministas)
+- `ownership_stats(repo_path: &Path, target: OwnershipTarget, from: Option<&str>, to: Option<&str>) -> Result<OwnershipSummary, CoreError>` (por módulo o ruta siguiendo renames)
+- Garantías: cero `panic` en fronteras públicas, cero shell-out a `git`, cero LLMs externos en el Core, cero `VACUUM`/`ANALYZE` en apertura, migraciones *forward-only* (`v1 -> v2 -> v3 -> v4 -> v5 -> v6`), rutas internas normalizadas con `/` relativas al repo y fechas UTC ISO-8601 (`...Z`).
 
 ---
 
@@ -199,7 +206,15 @@ python fixtures/repos/generate_with_renames.py --verify
 python fixtures/repos/generate_dirty_worktree.py --verify
 ```
 
-Fixture planificado para etapa siguiente: `multi-module` (`SPEC-007`).
+- **`multi-module` (`SPEC-007`)**:
+  - Generador: [generate_multi_module.py](fixtures/repos/generate_multi_module.py)
+  - Manifiesto SHA-1 / UTC esperado: [multi-module.manifest.json](fixtures/repos/multi-module.manifest.json)
+  - 10 commits sobre `main` cubriendo módulo reservado `root` (`README.md`, `Cargo.toml`), módulos de segundo nivel (`crates/auth`, `crates/billing`), módulo de primer nivel (`docs`), commits *cross-module*, rename inter-módulo (`crates/auth/src/tokens.rs` → `crates/billing/src/tokens.rs`), normalización de email (`alice@gittracer.dev` / `Alice@GitTracer.dev`), separación de emails distintos del mismo autor (`alice.alt@external.dev`) y ráfagas deterministas para clustering básico.
+  - Regenerar y verificar determinismo:
+
+```powershell
+python fixtures/repos/generate_multi_module.py --verify
+```
 
 ---
 
